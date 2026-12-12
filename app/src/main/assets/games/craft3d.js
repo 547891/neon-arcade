@@ -88,6 +88,108 @@
   var look = { active: false, id: -1, lx: 0, ly: 0 };
   var btn = {};              // 屏幕按钮命中区
   var showCraft = false;
+  var showSettings = false;
+
+  // ---------- 设置（渲染距离 / 画质 / 帧率）----------
+  var QUALITY_PRESETS = {
+    low:    { label: '流畅', fog: false, stroke: false, particles: 0, entDetail: false, sunGlow: false, mobDist: 1.0 },
+    medium: { label: '标准', fog: true,  stroke: true,  particles: 1, entDetail: true,  sunGlow: true,  mobDist: 1.3 },
+    high:   { label: '高清', fog: true,  stroke: true,  particles: 2, entDetail: true,  sunGlow: true,  mobDist: 1.8 }
+  };
+  var settings = { render: 16, quality: 'medium', fps: 0 }; // fps: 0=不限
+  function loadSettings() {
+    try {
+      var raw = C.save.get('craft_settings', '');
+      if (raw) {
+        var o = JSON.parse(raw);
+        if (typeof o.render === 'number') settings.render = Math.max(8, Math.min(24, o.render));
+        if (QUALITY_PRESETS[o.quality]) settings.quality = o.quality;
+        if (typeof o.fps === 'number') settings.fps = o.fps;
+      }
+    } catch (e) {}
+    R = settings.render;
+  }
+  function saveSettings() {
+    try { C.save.set('craft_settings', JSON.stringify(settings)); } catch (e) {}
+    R = settings.render;
+  }
+  function preset() { return QUALITY_PRESETS[settings.quality]; }
+
+  // ---------- 多点触控（独立追踪每根手指，绕开 core 单指 pointer）----------
+  // 触点角色：'joy'=左下摇杆, 'look'=拖动视角, 'ui'=屏幕按钮/面板
+  var mTouch = {};        // identifier -> { x, y, role }
+  var pendingTap = null;  // 本帧待处理的 UI 点击（注入 core pointer 以复用 hit 逻辑）
+  var joyBase = null;     // 摇杆触点按下的中心点
+  function mRole(x, y) {
+    if (showCraft || showSettings) return 'ui';          // 面板打开时整屏按 UI 处理
+    if (x < 200 && y > VH - 200) return 'joy';            // 左下摇杆区
+    if (y > VH - 150) return 'ui';                        // 底部按钮/物品栏
+    if (x > VW - 150 && y < 80) return 'ui';              // 右上设置按钮
+    return 'look';                                        // 其余为拖动视角
+  }
+  function mPos(t) { return C.toLogic(t.clientX, t.clientY); }
+  function mStart(e) {
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i], p = mPos(t), role = mRole(p.x, p.y);
+      mTouch[t.identifier] = { x: p.x, y: p.y, role: role };
+      if (role === 'joy') {
+        joy.active = true; joy.id = t.identifier;
+        joyBase = { x: p.x, y: p.y }; joy.dx = 0; joy.dy = 0;
+      } else if (role === 'look') {
+        look.active = true; look.id = t.identifier; look.lx = p.x; look.ly = p.y;
+      } else if (role === 'ui') {
+        pendingTap = { x: p.x, y: p.y, id: t.identifier };
+      }
+    }
+    C.unlockAudio();
+    if (e.cancelable) e.preventDefault();
+  }
+  function mMove(e) {
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i], rec = mTouch[t.identifier];
+      if (!rec) continue;
+      var p = mPos(t); rec.x = p.x; rec.y = p.y;
+      if (rec.role === 'joy' && joyBase) {
+        var dx = p.x - joyBase.x, dy = p.y - joyBase.y, mag = Math.sqrt(dx * dx + dy * dy), cap = 46;
+        if (mag > cap) { dx = dx / mag * cap; dy = dy / mag * cap; }
+        joy.dx = dx / cap; joy.dy = dy / cap;
+      } else if (rec.role === 'look') {
+        look.dx = (look.dx || 0) + (p.x - look.lx);
+        look.dy = (look.dy || 0) + (p.y - look.ly);
+        look.lx = p.x; look.ly = p.y;
+      }
+    }
+    if (e.cancelable) e.preventDefault();
+  }
+  function mEnd(e) {
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i], rec = mTouch[t.identifier];
+      if (!rec) continue;
+      if (rec.role === 'joy') { joy.active = false; joy.dx = 0; joy.dy = 0; joyBase = null; }
+      if (rec.role === 'look' && look.id === t.identifier) { look.active = false; look.id = -1; }
+      delete mTouch[t.identifier];
+    }
+    if (e.cancelable) e.preventDefault();
+  }
+  var mBound = false;
+  function bindTouch() {
+    if (mBound) return;
+    var cv = C.canvas;
+    cv.addEventListener('touchstart', mStart, { passive: false });
+    cv.addEventListener('touchmove', mMove, { passive: false });
+    cv.addEventListener('touchend', mEnd, { passive: false });
+    cv.addEventListener('touchcancel', mEnd, { passive: false });
+    mBound = true;
+  }
+  function unbindTouch() {
+    if (!mBound) return;
+    var cv = C.canvas;
+    cv.removeEventListener('touchstart', mStart);
+    cv.removeEventListener('touchmove', mMove);
+    cv.removeEventListener('touchend', mEnd);
+    cv.removeEventListener('touchcancel', mEnd);
+    mBound = false; mTouch = {}; joy.active = false; look.active = false; joyBase = null; pendingTap = null;
+  }
 
   function idx(x, y, z) { return (y * SZ + z) * SX + x; }
   function inWorld(x, y, z) { return x >= 0 && x < SX && z >= 0 && z < SZ && y >= 0 && y < SY; }
@@ -237,8 +339,8 @@
     var r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
     var f = mul;
     r = Math.min(255, r * f) | 0; g = Math.min(255, g * f) | 0; b = Math.min(255, b * f) | 0;
-    // 雾：远处向维度雾色靠拢
-    var fog = Math.max(0, Math.min(.85, (dist - R * .5) / (R * .7)));
+    // 雾：远处向维度雾色靠拢（画质=流畅时关闭）
+    var fog = preset().fog ? Math.max(0, Math.min(.85, (dist - R * .5) / (R * .7))) : 0;
     if (fog > 0) {
       var fg = DIMS[dim].fog;
       var fr = parseInt(fg.slice(1, 3), 16), fgg = parseInt(fg.slice(3, 5), 16), fb = parseInt(fg.slice(5, 7), 16);
@@ -258,7 +360,7 @@
     ctx.globalAlpha = .85;
     ctx.fillStyle = DIMS[dim].name === '末地' ? '#e8dcff' : '#fff4c8';
     var sunx = VW * .72, suny = VH * .2;
-    ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 30;
+    if (preset().sunGlow) { ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 30; }
     ctx.beginPath(); ctx.arc(sunx, suny, 26, 0, 6.283); ctx.fill();
     ctx.restore();
 
@@ -313,8 +415,10 @@
       ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y);
       for (var j = 1; j < 4; j++) ctx.lineTo(p[j].x, p[j].y);
       ctx.closePath(); ctx.fill();
-      // 像素描边
-      ctx.strokeStyle = 'rgba(0,0,0,0.10)'; ctx.lineWidth = 1; ctx.stroke();
+      // 像素描边（画质可调）
+      if (preset().stroke) {
+        ctx.strokeStyle = 'rgba(0,0,0,0.10)'; ctx.lineWidth = 1; ctx.stroke();
+      }
       if (luminous(fc.id)) { ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fill(); }
     }
   }
@@ -485,6 +589,12 @@
 
   function update(dt) {
     frame++;
+    // 把多点触控记录的 UI 点击注入 core pointer，使 draw 里的 C.hit 能命中（每帧只注入一次）
+    if (pendingTap) {
+      C.input.pointer.x = pendingTap.x; C.input.pointer.y = pendingTap.y;
+      C.input.pointer.pressed = true;
+      pendingTap = null;
+    }
     if (state !== 'play') return;
     if (atkCd > 0) atkCd--; if (hurtCd > 0) hurtCd--;
     if (digAnim > 0) digAnim -= .08; if (placeAnim > 0) placeAnim -= .08;
@@ -492,21 +602,17 @@
     if (shake > 0) shake -= .6;
 
     updateBasis();
-    // ---- 视角：键盘 + 拖动 ----
+    // ---- 视角：键盘 + 多点拖动 ----
     if (C.keyDown('arrowleft')) cam.yaw -= .045;
     if (C.keyDown('arrowright')) cam.yaw += .045;
     if (C.keyDown('arrowup')) cam.pitch = Math.max(-1.2, cam.pitch - .04);
     if (C.keyDown('arrowdown')) cam.pitch = Math.min(1.2, cam.pitch + .04);
-    // 触摸拖动视角（右半屏）
-    var ptr = C.input.pointer;
-    if (look.active) {
-      cam.yaw += (ptr.x - look.lx) * .006;
-      cam.pitch = Math.max(-1.2, Math.min(1.2, cam.pitch - (ptr.y - look.ly) * .005));
-      look.lx = ptr.x; look.ly = ptr.y;
-    } else if (!joy.active && ptr.down && ptr.x > VW * .42) {
-      look.active = true; look.id = 0; look.lx = ptr.x; look.ly = ptr.y;
+    // 触摸拖动视角：来自独立追踪的 look 触点，与摇杆互不干扰
+    if (look.dx || look.dy) {
+      cam.yaw += look.dx * .006;
+      cam.pitch = Math.max(-1.2, Math.min(1.2, cam.pitch - look.dy * .005));
+      look.dx = 0; look.dy = 0;
     }
-    if (!ptr.down) look.active = false;
 
     // ---- 移动输入 ----
     var mx = 0, mz = 0;
@@ -593,7 +699,7 @@
     for (var i = 0; i < mobs.length; i++) {
       var m = mobs[i]; if (m.dead) continue;
       toCam(m.x, m.y + .9, m.z, _p);
-      if (_p.z < NEAR || _p.z > R * 1.4) continue;
+      if (_p.z < NEAR || _p.z > R * preset().mobDist) continue;
       ents.push({ d: _p.z, kind: 'mob', ref: m, sp: project(_p.x, _p.y, _p.z) });
     }
     for (var i = 0; i < ebullets.length; i++) {
@@ -612,7 +718,8 @@
 
     drawHand(ctx);
     drawHUD(ctx);
-    if (showCraft) drawCraftPanel(ctx);
+    if (showSettings) drawSettingsPanel(ctx);
+    else if (showCraft) drawCraftPanel(ctx);
   }
 
   function drawEnt(ctx, e) {
@@ -695,6 +802,14 @@
     var D = DIMS[dim];
     C.panel(VW / 2 - 150, 12, 300, 40, 'rgba(8,12,30,.65)', D.sky[0]);
     C.text(D.name + '  ·  ' + D.en, VW / 2, 32, 18, '#fff', 'center', '800');
+
+    // 右上设置按钮（齿轮）
+    var setX = VW - 132, setY = 14, setW = 118, setH = 36;
+    var setHot = C.hit(setX, setY, setW, setH, true);
+    C.roundRect(setX, setY, setW, setH, 10, setHot ? 'rgba(120,180,255,.4)' : 'rgba(8,12,30,.65)', '#7dd3fc', 1.5);
+    C.text('⚙ 设置 ' + settings.render + '格/' + preset().label + '/' + (settings.fps ? settings.fps + 'F' : '∞'), setX + setW / 2, setY + setH / 2 + 1, 12, '#dbeafe', 'center', '700');
+    if (setHot) { showSettings = !showSettings; showCraft = false; C.sfx(520, .08, 'triangle', .04); }
+
     // 目标提示
     if (dim === 'sieve' && !won) {
       // BOSS 罗盘：指向筛龙的方向 + 距离
@@ -823,6 +938,57 @@
     C.text('关闭', VW / 2, py + ph - 33, 16, '#fff', 'center', '700');
   }
 
+  // ---------- 设置面板 ----------
+  function drawSettingsPanel(ctx) {
+    ctx.fillStyle = 'rgba(4,8,22,.82)'; ctx.fillRect(0, 0, VW, VH);
+    var px = VW / 2 - 290, py = 60, pw = 580, ph = VH - 120;
+    C.panel(px, py, pw, ph, 'rgba(12,18,42,.97)', '#7dd3fc');
+    C.text('⚙ 游戏设置', VW / 2, py + 34, 28, '#dbeafe', 'center', '900');
+    C.text('设置会自动保存，下次进入游戏仍生效', VW / 2, py + 60, 13, '#8fa3c8', 'center', '600');
+
+    var rows = [
+      {
+        label: '渲染距离', desc: '可见方块范围（越大越远，越耗性能）',
+        val: settings.render + ' 格',
+        dec: function () { settings.render = Math.max(8, settings.render - 4); saveSettings(); },
+        inc: function () { settings.render = Math.min(24, settings.render + 4); saveSettings(); }
+      },
+      {
+        label: '画质', desc: '雾效 / 描边 / 粒子 / 生物细节',
+        val: preset().label,
+        dec: function () { var k = Object.keys(QUALITY_PRESETS); settings.quality = k[(k.indexOf(settings.quality) - 1 + k.length) % k.length]; saveSettings(); },
+        inc: function () { var k = Object.keys(QUALITY_PRESETS); settings.quality = k[(k.indexOf(settings.quality) + 1) % k.length]; saveSettings(); }
+      },
+      {
+        label: '帧率上限', desc: '限制每秒帧数（0 = 不限，省电）',
+        val: settings.fps ? settings.fps + ' FPS' : '不限',
+        dec: function () { var a = [0, 30, 45, 60]; settings.fps = a[(a.indexOf(settings.fps) - 1 + a.length) % a.length]; applyFps(); saveSettings(); },
+        inc: function () { var a = [0, 30, 45, 60]; settings.fps = a[(a.indexOf(settings.fps) + 1) % a.length]; applyFps(); saveSettings(); }
+      }
+    ];
+    for (var i = 0; i < rows.length; i++) {
+      var R0 = rows[i], ry = py + 92 + i * 82;
+      C.roundRect(px + 26, ry, pw - 52, 68, 14, 'rgba(20,30,60,.8)', 'rgba(125,211,252,.35)', 1.5);
+      C.text(R0.label, px + 48, ry + 24, 19, '#e8f0ff', 'left', '800');
+      C.text(R0.desc, px + 48, ry + 48, 12, '#8fa3c8', 'left', '600');
+      var bx = px + pw - 216, by = ry + 14, bsz = 40, ix = bx + 122;
+      if (C.hit(bx, by, bsz, bsz, true)) R0.dec();
+      if (C.hit(ix, by, bsz, bsz, true)) R0.inc();
+      C.roundRect(bx, by, bsz, bsz, 10, 'rgba(120,180,255,.22)', '#7dd3fc', 1.5);
+      C.roundRect(ix, by, bsz, bsz, 10, 'rgba(120,180,255,.22)', '#7dd3fc', 1.5);
+      C.text('−', bx + bsz / 2, by + bsz / 2 + 1, 24, '#fff', 'center', '800');
+      C.text('+', ix + bsz / 2, by + bsz / 2 + 1, 24, '#fff', 'center', '800');
+      C.text(R0.val, bx + 81, by + bsz / 2 + 1, 15, '#fbbf24', 'center', '800');
+    }
+    var closeY = py + ph - 56;
+    if (C.hit(VW / 2 - 80, closeY, 160, 40, true) || C.keyPress('escape')) {
+      showSettings = false; applyFps();
+    }
+    C.roundRect(VW / 2 - 80, closeY, 160, 40, 12, 'rgba(120,180,255,.25)', '#7dd3fc', 2);
+    C.text('完成', VW / 2, closeY + 20, 17, '#fff', 'center', '800');
+  }
+  function applyFps() { window.__FPS_CAP = settings.fps || 0; }
+
   // ---------- 初始化场景 ----------
   function initPlayerAtPortal(dkey) {
     var seed = DIMORDER.indexOf(dkey) * 3 + 1;
@@ -838,8 +1004,10 @@
         inv = {}; inv[B.DIRT] = 12; inv[B.STONE] = 10; inv[B.WOOD] = 8; inv[B.GRASS] = 6;
         sel = B.DIRT; mobs = []; drops = []; ebullets = []; particles = [];
         atkCd = 0; hurtCd = 0; frame = 0; message = ''; messageT = 0; shake = 0;
-        walk = 0; digAnim = 0; placeAnim = 0; showCraft = false;
-        joy.active = false; look.active = false; interactTap = false; btn = {};
+        walk = 0; digAnim = 0; placeAnim = 0; showCraft = false; showSettings = false;
+        joy.active = false; look.active = false; look.dx = 0; look.dy = 0;
+        look.id = -1; joy.id = -1; interactTap = false; btn = {}; pendingTap = null; joyBase = null;
+        loadSettings(); bindTouch(); applyFps();
         worlds = {}; portals = {};
         genWorld('overworld');
         world = worlds['overworld'];
@@ -847,9 +1015,9 @@
         spawnMobs('overworld');
         updateBasis();
         installTest();
-        toast('沙盒模式 · WASD移动 空格跳 Q挖 R放 F攻击 E传送 C合成');
+        toast('沙盒模式 · 左摇杆移动 右屏拖动转向 空格跳 Q挖 R放 F攻击');
       },
-      exit: function () { window.__CRAFT3D = null; },
+      exit: function () { unbindTouch(); window.__FPS_CAP = 0; window.__CRAFT3D = null; },
       update: function (dt) { update(dt); },
       draw: function (ctx) { draw(ctx); }
     };
@@ -863,8 +1031,20 @@
         return { state: state, dim: dim, x: +cam.x.toFixed(2), y: +cam.y.toFixed(2), z: +cam.z.toFixed(2),
           hp: hp, sel: sel, inv: inv, runes: runes.slice(), mobs: mobs.filter(function (m) { return !m.dead; }).length,
           bossHp: (function () { for (var i = 0; i < mobs.length; i++) if (CT[mobs[i].type].boss && !mobs[i].dead) return mobs[i].hp; return 0; })(),
-          won: won, blocks: Object.keys(worlds).length, frame: frame };
+          won: won, blocks: Object.keys(worlds).length, frame: frame,
+          settings: { render: settings.render, quality: settings.quality, fps: settings.fps },
+          joy: { active: joy.active, dx: +joy.dx.toFixed(3), dy: +joy.dy.toFixed(3) },
+          look: { active: look.active, yaw: +cam.yaw.toFixed(3), pitch: +cam.pitch.toFixed(3) },
+          showSettings: showSettings
+        };
       },
+      setSetting: function (k, v) {
+        if (k === 'render') settings.render = Math.max(8, Math.min(24, v));
+        else if (k === 'quality' && QUALITY_PRESETS[v]) settings.quality = v;
+        else if (k === 'fps') settings.fps = v;
+        saveSettings(); applyFps();
+      },
+      openSettings: function () { showSettings = !showSettings; },
       start: function () { state = 'play'; },
       setDim: function (d) { if (DIMS[d]) switchDim(d); },
       portal: function () { tryPortal(); },

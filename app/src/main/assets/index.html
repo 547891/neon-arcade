@@ -113,10 +113,14 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
 
   App.start('hub');
 
-  // Main loop
+  // Main loop（支持方块纪元设置的帧率上限）
   var last = performance.now();
   function frame(now) {
-    var dt = Math.min(50, now - last) / 1000; last = now;
+    var raw = now - last;
+    var cap = window.__FPS_CAP || 0;
+    if (cap && raw < (1000 / cap) - 1) { requestAnimationFrame(frame); return; }
+    last = now;
+    var dt = Math.min(50, raw) / 1000;
     try { App.update(dt); App.draw(); } catch (e) { console.error('Loop error:', e && e.stack || e); }
     C.endFrame();
     requestAnimationFrame(frame);
