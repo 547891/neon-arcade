@@ -1,0 +1,17 @@
+# Gradle
+.gradle/
+build/
+app/build/
+
+# 本地 SDK 配置
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 系统
+.DS_Store
+
+# 注意：apk/ 目录中的交付 APK 与 app/neon.jks 签名文件需随仓库保留，不忽略
