@@ -14,7 +14,7 @@
 
 ## 下载安装
 
-前往本仓库的 [Releases](../../releases) 页面下载最新的 `app-release.apk`，安装到 Android 手机即可（需允许安装未知来源应用）。
+当前版本 **v1.1**。前往本仓库的 [Releases](../../releases) 页面下载最新的 `neon-strike-v*.apk`，或直接使用仓库 `apk/` 目录下的安装包，安装到 Android 手机即可（需允许安装未知来源应用）。
 
 每次推送到 `main` 分支，GitHub Actions 会自动构建并发布新版 APK。
 
