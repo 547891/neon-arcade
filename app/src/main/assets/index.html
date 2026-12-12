@@ -3,303 +3,125 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>霓虹突袭 NEON STRIKE</title>
+<title>霓虹游戏厅 · ARENA</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;color:#e8f0ff;
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
   font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 #game{display:block;width:100vw;height:100vh}
-.layer{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;
-  background:radial-gradient(circle at 50% 40%,rgba(18,26,58,.82),rgba(5,6,15,.96));text-align:center;z-index:5}
-.hidden{display:none!important}
-.logo{font-size:clamp(34px,7vw,74px);font-weight:1000;letter-spacing:6px;line-height:1.06;
-  background:linear-gradient(90deg,#22d3ee,#a78bfa,#f472b6);-webkit-background-clip:text;background-clip:text;
-  -webkit-text-fill-color:transparent;color:transparent;filter:drop-shadow(0 0 24px rgba(34,211,238,.45))}
-.sub{margin-top:10px;color:#8fa3c8;letter-spacing:3px;font-size:clamp(11px,2vw,15px)}
-.btn{margin-top:30px;padding:14px 46px;border:1px solid #38bdf8;border-radius:40px;cursor:pointer;
-  background:linear-gradient(135deg,rgba(56,189,248,.22),rgba(167,139,250,.22));color:#fff;
-  font-size:clamp(16px,3vw,20px);font-weight:800;letter-spacing:2px;
-  box-shadow:0 0 26px rgba(56,189,248,.35),inset 0 0 18px rgba(56,189,248,.12);transition:transform .12s}
-.btn:active{transform:scale(.94);box-shadow:0 0 40px rgba(56,189,248,.6)}
-.tips{margin-top:22px;color:#6b7ba3;font-size:clamp(10px,1.8vw,13px);line-height:1.9;padding:0 18px}
-.hud{position:fixed;top:0;left:0;right:0;padding:14px 18px;display:flex;justify-content:space-between;
-  align-items:flex-start;font-weight:800;pointer-events:none;font-size:clamp(12px,2.4vw,17px);z-index:3}
-.stat{text-shadow:0 2px 8px #000;text-align:left}
-.stat.right{text-align:right}
-.stat b{color:#22d3ee;font-size:1.15em}
-.lives{color:#f472b6;letter-spacing:2px}
-.combo{color:#fbbf24}
-.pause{position:fixed;top:12px;left:50%;transform:translateX(-50%);width:42px;height:42px;border-radius:50%;
-  border:1px solid #334155aa;background:#0e1630aa;color:#cfe0ff;font-size:16px;cursor:pointer;z-index:4}
-.overlay-score{color:#22d3ee;font-size:clamp(18px,4vw,26px);margin-top:12px;font-weight:800}
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
-
-<div class="hud hidden" id="hud">
-  <div class="stat">SCORE <b id="score">0</b><br><span class="combo" id="combo"></span></div>
-  <div class="stat right"><span class="lives" id="lives">♥♥♥</span><br>LEVEL <span id="level">1</span></div>
-</div>
-<button id="pauseBtn" class="pause hidden" aria-label="暂停">II</button>
-
-<div id="startLayer" class="layer">
-  <div class="logo">霓虹突袭<br>NEON STRIKE</div>
-  <div class="sub">DEEP SPACE DEFENSE · v1.1</div>
-  <button class="btn" id="startBtn">开始任务</button>
-  <div class="tips">手指拖动战机移动 · 自动开火<br>键盘 A D / ← → 移动<br>击落敌机得分，连击奖励 · 别让敌机突破防线</div>
-</div>
-
-<div id="overLayer" class="layer hidden">
-  <div class="logo" style="font-size:clamp(28px,6vw,58px)">任务结束</div>
-  <div class="sub">MISSION REPORT</div>
-  <div class="overlay-score">得分 <span id="finalScore">0</span></div>
-  <div class="tips" id="bestTag"></div>
-  <button class="btn" id="retryBtn">再来一次</button>
-</div>
-
+<script src="core.js"></script>
+<script src="games/neon.js"></script>
+<script src="games/craft.js"></script>
+<script src="games/brick.js"></script>
+<script src="games/snake.js"></script>
 <script>
-(function(){
-"use strict";
-var canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
-var startLayer=document.getElementById('startLayer'),overLayer=document.getElementById('overLayer');
-var hud=document.getElementById('hud'),scoreEl=document.getElementById('score'),comboEl=document.getElementById('combo');
-var livesEl=document.getElementById('lives'),levelEl=document.getElementById('level');
-var pauseBtn=document.getElementById('pauseBtn');
+(function () {
+  'use strict';
+  var C = Core;
+  C.init(document.getElementById('game'));
+  C.initInput();
 
-var VW=960,VH=540,scale=1,ox=0,oy=0,dpr=1;
-function resize(){
-  dpr=Math.min(window.devicePixelRatio||1,2);
-  canvas.width=Math.floor(window.innerWidth*dpr);
-  canvas.height=Math.floor(window.innerHeight*dpr);
-  canvas.style.width=window.innerWidth+'px';canvas.style.height=window.innerHeight+'px';
-  scale=Math.min(canvas.width/VW,canvas.height/VH);
-  ox=(canvas.width-VW*scale)/2;oy=(canvas.height-VH*scale)/2;
-}
-window.addEventListener('resize',resize);resize();
+  // ---- Hub scene ----
+  var gameList = [
+    { id: 'neon',  name: '霓虹突袭',   en: 'NEON STRIKE',   desc: '横版太空射击 · 10 关',  c1: '#22d3ee', c2: '#a78bfa', icon: 'ship' },
+    { id: 'craft', name: '方块纪元',   en: 'BLOCK REALM',   desc: '四维度沙盒冒险 · 10 关', c1: '#7ed957', c2: '#f5b642', icon: 'block' },
+    { id: 'brick', name: '幻彩打砖块', en: 'BRICK BREAKER', desc: '弹球消砖 · 10 关',      c1: '#f472b6', c2: '#fbbf24', icon: 'brick' },
+    { id: 'snake', name: '霓虹贪吃蛇', en: 'NEON SNAKE',    desc: '经典吞噬 · 10 关',      c1: '#34d399', c2: '#22d3ee', icon: 'snake' }
+  ];
+  var stars = [];
+  for (var i = 0; i < 110; i++) stars.push({ x: Math.random() * C.VW, y: Math.random() * C.VH, s: Math.random() * 2 + .5, v: Math.random() * .5 + .15, h: Math.random() * .5 + .3 });
+  var t = 0;
 
-var AC=window.AudioContext||window.webkitAudioContext,actx=null;
-function initAudio(){if(AC&&!actx){try{actx=new AC();}catch(e){}}}
-function sfx(freq,dur,type,vol,slide){
-  if(!actx)return;
-  try{
-    var o=actx.createOscillator(),g=actx.createGain(),t=actx.currentTime;
-    o.type=type||'square';o.frequency.setValueAtTime(freq,t);
-    if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(40,freq+slide),t+dur);
-    g.gain.setValueAtTime(vol||0.05,t);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
-    o.connect(g);g.connect(actx.destination);o.start(t);o.stop(t+dur+0.02);
-  }catch(e){}
-}
+  App.register('hub', function () {
+    return {
+      enter: function () { t = 0; },
+      update: function () {
+        t++;
+        for (var i = 0; i < stars.length; i++) { var s = stars[i]; s.y += s.v; if (s.y > C.VH) { s.y = -3; s.x = Math.random() * C.VW; } }
+      },
+      draw: function (ctx) {
+        C.begin();
+        var g = ctx.createLinearGradient(0, 0, 0, C.VH);
+        g.addColorStop(0, '#0a1230'); g.addColorStop(.55, '#080b20'); g.addColorStop(1, '#05060f');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, C.VW, C.VH);
+        for (var i = 0; i < stars.length; i++) { var s = stars[i]; ctx.globalAlpha = s.h; ctx.fillStyle = '#cfe0ff'; ctx.fillRect(s.x, s.y, s.s, s.s); }
+        ctx.globalAlpha = 1;
 
-var state='menu',score=0,lives=3,level=1,combo=0,comboTimer=0,frame=0,spawnTick=0,shootTick=0;
-var keys={},pointerX=null,best=0;
-try{best=parseInt(localStorage.getItem('neon_best')||'0',10)||0;}catch(e){}
+        C.text('霓虹游戏厅', C.VW / 2, 74, 52, '#e8f0ff', 'center', '900');
+        C.text('A R E N A   ·   四 大 游 戏   ·   全 部 可 通 关', C.VW / 2, 116, 16, '#8fa3c8', 'center', '700');
 
-var player,bullets,enemies,ebullets,particles,stars;
-function resetStars(){stars=[];for(var i=0;i<90;i++)stars.push({x:Math.random()*VW,y:Math.random()*VH,s:Math.random()*1.8+.4,v:Math.random()*1.6+.5,h:Math.random()*.5+.5});}
-// 关键：菜单/暂停/结束状态下循环也在跑，数组必须提前初始化，否则访问 .length 会抛错导致整个循环崩溃
-bullets=[];enemies=[];ebullets=[];particles=[];resetStars();
-function startGame(){
-  initAudio();if(actx&&actx.state==='suspended')actx.resume();
-  player={x:VW/2,y:VH-66,r:20,inv:0,tilt:0};
-  bullets=[];enemies=[];ebullets=[];particles=[];
-  score=0;lives=3;level=1;combo=0;comboTimer=0;frame=0;spawnTick=0;shootTick=0;
-  resetStars();state='play';
-  startLayer.classList.add('hidden');overLayer.classList.add('hidden');hud.classList.remove('hidden');pauseBtn.classList.remove('hidden');
-  pauseBtn.textContent='II';updateHud();
-}
-function gameOver(){
-  state='over';
-  if(score>best){best=score;try{localStorage.setItem('neon_best',String(best));}catch(e){}}
-  document.getElementById('finalScore').textContent=score;
-  document.getElementById('bestTag').textContent='最佳记录 '+best+(score>=best&&score>0?' · 新纪录!':'');
-  hud.classList.add('hidden');pauseBtn.classList.add('hidden');overLayer.classList.remove('hidden');
-  sfx(180,.5,'sawtooth',.06,-120);
-}
-function updateHud(){
-  scoreEl.textContent=score;
-  comboEl.textContent=combo>=3?('COMBO x'+combo):'';
-  livesEl.textContent=new Array(Math.max(0,lives)+1).join('♥');
-  levelEl.textContent=level;
-}
-
-function spawnEnemy(){
-  var roll=Math.random(),type,vy,hp,r,color,pts;
-  if(roll<0.55){type='scout';vy=1.7+level*.18;hp=1;r=14;color='#22d3ee';pts=10;}
-  else if(roll<0.85){type='zig';vy=1.4+level*.15;hp=2;r=17;color='#a78bfa';pts=20;}
-  else{type='tank';vy=0.9+level*.1;hp=5;r=26;color='#f472b6';pts=50;}
-  enemies.push({x:60+Math.random()*(VW-120),y:-40,vy:vy,hp:hp,maxhp:hp,r:r,type:type,
-    color:color,pts:pts,phase:Math.random()*6.28,fire:60+Math.random()*90});
-}
-function boom(x,y,color,n){
-  for(var i=0;i<(n||16);i++){
-    var a=Math.random()*6.283,sp=Math.random()*3.4+.6;
-    particles.push({x:x,y:y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:1,dec:.012+Math.random()*.02,
-      color:color,size:Math.random()*3+1.4});
-  }
-}
-function playerHit(){
-  if(player.inv>0)return;
-  lives--;combo=0;player.inv=90;boom(player.x,player.y,'#f87171',26);
-  sfx(120,.35,'sawtooth',.08,-70);
-  updateHud();
-  if(lives<=0)gameOver();
-}
-function addScore(pts){
-  combo++;comboTimer=110;
-  score+=pts+(combo>=3?Math.floor(combo/3)*5:0);
-  updateHud();
-}
-
-document.getElementById('startBtn').addEventListener('click',startGame);
-document.getElementById('retryBtn').addEventListener('click',startGame);
-pauseBtn.addEventListener('click',function(){
-  if(state==='play'){state='pause';pauseBtn.textContent='>';}
-  else if(state==='pause'){state='play';pauseBtn.textContent='II';}
-});
-window.addEventListener('keydown',function(e){
-  var k=e.key.toLowerCase();
-  if(k==='a'||k==='arrowleft'){keys.left=1;e.preventDefault();}
-  if(k==='d'||k==='arrowright'){keys.right=1;e.preventDefault();}
-  if(k==='p'&&(state==='play'||state==='pause'))pauseBtn.click();
-  if((k===' ')&&(state==='menu'||state==='over')){startGame();e.preventDefault();}
-});
-window.addEventListener('keyup',function(e){
-  var k=e.key.toLowerCase();
-  if(k==='a'||k==='arrowleft')keys.left=0;
-  if(k==='d'||k==='arrowright')keys.right=0;
-});
-function toLogicX(clientX){return (clientX*dpr-ox)/scale;}
-function onPointer(e){
-  if(state!=='play')return;
-  var t=e.touches?e.touches[0]:e;
-  if(t)pointerX=toLogicX(t.clientX);
-}
-canvas.addEventListener('touchstart',function(e){onPointer(e);if(e.cancelable)e.preventDefault();},{passive:false});
-canvas.addEventListener('touchmove',function(e){onPointer(e);if(e.cancelable)e.preventDefault();},{passive:false});
-canvas.addEventListener('touchend',function(e){pointerX=null;});
-canvas.addEventListener('mousedown',onPointer);
-canvas.addEventListener('mousemove',function(e){if(e.buttons)onPointer(e);});
-canvas.addEventListener('mouseup',function(){pointerX=null;});
-
-function update(){
-  frame++;
-  for(var i=0;i<stars.length;i++){var s=stars[i];s.y+=s.v*(state==='play'?1:.35);if(s.y>VH){s.y=-4;s.x=Math.random()*VW;}}
-  if(state!=='play'){updateParticles();return;}
-  level=1+Math.floor(score/350);
-
-  var dir=(keys.right?1:0)-(keys.left?1:0);
-  if(dir)player.x+=dir*7.5;
-  else if(pointerX!==null)player.x+=(pointerX-player.x)*.18;
-  player.x=Math.max(player.r+6,Math.min(VW-player.r-6,player.x));
-  player.tilt+=(dir*0.3-player.tilt)*.15;
-  if(player.inv>0)player.inv--;
-
-  shootTick++;
-  if(shootTick%9===0){
-    bullets.push({x:player.x-9,y:player.y-14,vy:-11});
-    bullets.push({x:player.x+9,y:player.y-14,vy:-11});
-    if(level>=3)bullets.push({x:player.x,y:player.y-20,vy:-13});
-    sfx(680,.05,'square',.02,180);
-  }
-
-  spawnTick++;
-  var gap=Math.max(24,62-level*3);
-  if(spawnTick>=gap){spawnTick=0;spawnEnemy();if(level>=4&&Math.random()<.4)spawnEnemy();}
-
-  for(var i=bullets.length-1;i>=0;i--){var b=bullets[i];b.y+=b.vy;if(b.y<-20)bullets.splice(i,1);}
-
-  for(var i=enemies.length-1;i>=0;i--){
-    var e=enemies[i];e.y+=e.vy;
-    if(e.type==='zig')e.x+=Math.sin(frame*.05+e.phase)*1.6;
-    e.x=Math.max(e.r,Math.min(VW-e.r,e.x));
-    e.fire--;
-    if((e.type==='tank')&&e.fire<=0&&e.y>0&&e.y<VH*.7){
-      ebullets.push({x:e.x,y:e.y+e.r,vx:(player.x-e.x)/60,vy:3.2,r:5});e.fire=110+Math.random()*70;
-    }
-    if(e.y>VH+e.r){enemies.splice(i,1);combo=0;updateHud();playerHit();continue;}
-    var hit=false;
-    for(var j=bullets.length-1;j>=0;j--){
-      var b=bullets[j],dx=b.x-e.x,dy=b.y-e.y;
-      if(dx*dx+dy*dy<(e.r+6)*(e.r+6)){
-        bullets.splice(j,1);e.hp--;boom(b.x,b.y,e.color,5);
-        if(e.hp<=0){boom(e.x,e.y,e.color,e.type==='tank'?34:20);addScore(e.pts);
-          sfx(e.type==='tank'?150:420,.14,'triangle',.05,-60);enemies.splice(i,1);}
-        else sfx(520,.05,'square',.025,-80);
-        hit=true;break;
+        var cw = 400, ch = 150, gx = 30, gy = 158;
+        for (var k = 0; k < gameList.length; k++) {
+          var gm = gameList[k];
+          var col = k % 2, row = Math.floor(k / 2);
+          var x = 90 + col * (cw + 40), y = gy + row * (ch + 26);
+          var bob = Math.sin(t * .03 + k) * 3;
+          drawCard(gm, x, y + bob, cw, ch);
+          if (C.hit(x, y, cw, ch, true) || (k === 0 && C.keyPress('enter'))) {
+            C.unlockAudio(); C.sfx(520, .12, 'triangle', .06, 260);
+            App.go(gm.id);
+          }
+        }
+        C.text('点击游戏卡片开始 · 共 4 款游戏，每款 10 关', C.VW / 2, C.VH - 30, 14, '#5f7197', 'center', '600');
       }
+    };
+  });
+
+  function drawCard(gm, x, y, w, h) {
+    var pulse = .5 + .5 * Math.sin(t * .04);
+    C.ctx.save();
+    C.roundRect(x, y, w, h, 20, 'rgba(12,20,48,.92)', gm.c1, 2 + pulse);
+    // icon badge
+    C.roundRect(x + 18, y + 22, 100, 100, 16, 'rgba(255,255,255,.05)', gm.c2, 1.5);
+    drawIcon(gm.icon, x + 68, y + 72, gm.c1, gm.c2);
+    C.text(gm.name, x + 138, y + 44, 28, '#eef4ff', 'left', '900');
+    C.text(gm.en, x + 139, y + 74, 13, gm.c1, 'left', '800');
+    C.text(gm.desc, x + 138, y + 104, 15, '#9fb2d4', 'left', '600');
+    var pr = parseInt(C.save.get('prog_' + gm.id, '0'), 10) || 0;
+    var label = pr >= 10 ? '已通关 ★' : (pr > 0 ? '进度 ' + pr + '/10' : '未开始');
+    C.text(label, x + 138, y + 130, 13, pr >= 10 ? '#fbbf24' : '#64748b', 'left', '700');
+    C.roundRect(x + w - 96, y + h - 40, 78, 28, 14, 'rgba(56,189,248,.18)', gm.c1, 1.5);
+    C.text('进入', x + w - 57, y + h - 26, 15, '#fff', 'center', '800');
+    C.ctx.restore();
+  }
+
+  function drawIcon(kind, cx, cy, c1, c2) {
+    var ctx = C.ctx;
+    ctx.save(); ctx.translate(cx, cy);
+    ctx.shadowColor = c1; ctx.shadowBlur = 14;
+    ctx.fillStyle = c1; ctx.strokeStyle = c2; ctx.lineWidth = 2;
+    if (kind === 'ship') {
+      ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(18, 20); ctx.lineTo(0, 10); ctx.lineTo(-18, 20); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e0f2fe'; ctx.fillRect(-4, -8, 8, 12);
+    } else if (kind === 'block') {
+      ctx.fillRect(-24, -24, 48, 48);
+      ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(-24, 0, 48, 24);
+      ctx.fillStyle = '#fff'; ctx.globalAlpha = .35; ctx.fillRect(-24, -24, 48, 8); ctx.globalAlpha = 1;
+    } else if (kind === 'brick') {
+      for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) { ctx.fillStyle = (r + c) % 2 ? c1 : c2; ctx.fillRect(-27 + c * 18, -20 + r * 14, 16, 12); }
+    } else if (kind === 'snake') {
+      ctx.beginPath();
+      for (var i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(-22 + i * 11, Math.sin(i) * 8, 9 - i, 0, 6.283); ctx.fill(); }
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(26, -2, 3, 0, 6.283); ctx.fill();
     }
-  }
-  for(var i=ebullets.length-1;i>=0;i--){
-    var eb=ebullets[i];eb.x+=eb.vx;eb.y+=eb.vy;
-    var dx=eb.x-player.x,dy=eb.y-player.y;
-    if(dx*dx+dy*dy<(player.r+eb.r)*(player.r+eb.r)){ebullets.splice(i,1);playerHit();continue;}
-    if(eb.y>VH+20||eb.x<-20||eb.x>VW+20)ebullets.splice(i,1);
-  }
-  for(var i=enemies.length-1;i>=0;i--){
-    var e=enemies[i],dx=e.x-player.x,dy=e.y-player.y;
-    if(dx*dx+dy*dy<(e.r+player.r)*(e.r+player.r)){boom(e.x,e.y,e.color,20);enemies.splice(i,1);playerHit();}
-  }
-  if(comboTimer>0){comboTimer--;if(comboTimer===0&&combo>0){combo=0;updateHud();}}
-  updateParticles();
-}
-function updateParticles(){
-  for(var i=particles.length-1;i>=0;i--){var p=particles[i];p.x+=p.vx;p.y+=p.vy;p.vx*=.97;p.vy*=.97;p.life-=p.dec;
-    if(p.life<=0)particles.splice(i,1);}
-}
-
-function draw(){
-  ctx.setTransform(1,0,0,1,0,0);
-  ctx.fillStyle='#05060f';ctx.fillRect(0,0,canvas.width,canvas.height);
-  ctx.setTransform(scale,0,0,scale,ox,oy);
-  var g=ctx.createLinearGradient(0,0,0,VH);g.addColorStop(0,'#0a1030');g.addColorStop(.6,'#080a20');g.addColorStop(1,'#05060f');
-  ctx.fillStyle=g;ctx.fillRect(0,0,VW,VH);
-  for(var i=0;i<stars.length;i++){var s=stars[i];ctx.globalAlpha=s.h;ctx.fillStyle='#cfe0ff';ctx.fillRect(s.x,s.y,s.s,s.s);}
-  ctx.globalAlpha=1;
-  ctx.strokeStyle='rgba(56,189,248,.05)';ctx.lineWidth=1;
-  for(var x=0;x<VW;x+=60){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,VH);ctx.stroke();}
-  for(var y=0;y<VH;y+=60){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(VW,y);ctx.stroke();}
-
-  for(var i=0;i<particles.length;i++){var p=particles[i];ctx.globalAlpha=Math.max(0,p.life);ctx.fillStyle=p.color;
-    ctx.fillRect(p.x-p.size/2,p.y-p.size/2,p.size,p.size);}
-  ctx.globalAlpha=1;
-
-  for(var i=0;i<bullets.length;i++){var b=bullets[i];ctx.shadowColor='#67e8f9';ctx.shadowBlur=10;ctx.fillStyle='#a5f3fc';
-    ctx.fillRect(b.x-2,b.y-12,4,18);ctx.shadowBlur=0;}
-  for(var i=0;i<ebullets.length;i++){var eb=ebullets[i];ctx.shadowColor='#f472b6';ctx.shadowBlur=12;ctx.fillStyle='#fbcfe8';
-    ctx.beginPath();ctx.arc(eb.x,eb.y,eb.r,0,6.283);ctx.fill();ctx.shadowBlur=0;}
-
-  for(var i=0;i<enemies.length;i++){
-    var e=enemies[i];ctx.save();ctx.translate(e.x,e.y);ctx.shadowColor=e.color;ctx.shadowBlur=16;
-    ctx.fillStyle=e.color;ctx.beginPath();
-    if(e.type==='tank'){ctx.rect(-e.r,-e.r*.7,e.r*2,e.r*1.4);}
-    else if(e.type==='zig'){ctx.moveTo(0,-e.r);ctx.lineTo(e.r,0);ctx.lineTo(0,e.r);ctx.lineTo(-e.r,0);ctx.closePath();}
-    else{ctx.moveTo(0,e.r);ctx.lineTo(e.r,-e.r);ctx.lineTo(-e.r,-e.r);ctx.closePath();}
-    ctx.fill();ctx.shadowBlur=0;
-    ctx.fillStyle='#08101f';ctx.fillRect(-7,-4,14,8);
-    if(e.hp<e.maxhp){ctx.fillStyle='#ffffff44';ctx.fillRect(-e.r,-e.r-9,e.r*2,4);
-      ctx.fillStyle='#f87171';ctx.fillRect(-e.r,-e.r-9,e.r*2*(e.hp/e.maxhp),4);}
     ctx.restore();
   }
 
-  if(state!=='over'&&player){
-    ctx.save();ctx.translate(player.x,player.y);ctx.rotate(player.tilt);
-    if(player.inv>0&&Math.floor(frame/4)%2===0)ctx.globalAlpha=.4;
-    ctx.shadowColor='#22d3ee';ctx.shadowBlur=20;ctx.fillStyle='#38bdf8';
-    ctx.beginPath();ctx.moveTo(0,-24);ctx.lineTo(16,18);ctx.lineTo(0,9);ctx.lineTo(-16,18);ctx.closePath();ctx.fill();
-    ctx.shadowBlur=0;ctx.fillStyle='#e0f2fe';ctx.fillRect(-4,-10,8,12);
-    var flame=10+Math.random()*8;ctx.fillStyle='#fb923c';ctx.beginPath();ctx.moveTo(-7,16);ctx.lineTo(0,16+flame);ctx.lineTo(7,16);ctx.closePath();ctx.fill();
-    ctx.restore();
-  }
+  App.start('hub');
 
-  if(state==='pause'){
-    ctx.fillStyle='rgba(5,6,15,.6)';ctx.fillRect(0,0,VW,VH);
-    ctx.fillStyle='#e8f0ff';ctx.font='bold 42px system-ui';ctx.textAlign='center';ctx.fillText('已暂停',VW/2,VH/2);
-    ctx.font='16px system-ui';ctx.fillStyle='#8fa3c8';ctx.fillText('点击上方按钮继续',VW/2,VH/2+34);
+  // Main loop
+  var last = performance.now();
+  function frame(now) {
+    var dt = Math.min(50, now - last) / 1000; last = now;
+    try { App.update(dt); App.draw(); } catch (e) { console.error('Loop error:', e && e.stack || e); }
+    C.endFrame();
+    requestAnimationFrame(frame);
   }
-}
-function loop(){update();draw();requestAnimationFrame(loop);}
-loop();
+  requestAnimationFrame(frame);
 })();
 </script>
 </body>

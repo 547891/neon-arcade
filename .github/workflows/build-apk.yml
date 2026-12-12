@@ -63,7 +63,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.sha }}
-          name: 霓虹突袭 v${{ steps.ver.outputs.version }}
+          name: 霓虹游戏厅 v${{ steps.ver.outputs.version }}
           body: 自动构建的 Android APK，直接下载安装即可游玩。
           files: apk/neon-strike-v${{ steps.ver.outputs.version }}.apk
         env:
