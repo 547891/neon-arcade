@@ -97,6 +97,8 @@ try{best=parseInt(localStorage.getItem('neon_best')||'0',10)||0;}catch(e){}
 
 var player,bullets,enemies,ebullets,particles,stars;
 function resetStars(){stars=[];for(var i=0;i<90;i++)stars.push({x:Math.random()*VW,y:Math.random()*VH,s:Math.random()*1.8+.4,v:Math.random()*1.6+.5,h:Math.random()*.5+.5});}
+// 关键：菜单/暂停/结束状态下循环也在跑，数组必须提前初始化，否则访问 .length 会抛错导致整个循环崩溃
+bullets=[];enemies=[];ebullets=[];particles=[];resetStars();
 function startGame(){
   initAudio();if(actx&&actx.state==='suspended')actx.resume();
   player={x:VW/2,y:VH-66,r:20,inv:0,tilt:0};
