@@ -40,6 +40,7 @@
 app/src/main/
   assets/index.html                              # 游戏本体（HTML + CSS + JS 单文件）
   java/com/claudearena/game/MainActivity.java    # 全屏 WebView 容器
+  res/mipmap-*/                                  # 应用图标（各屏幕密度 + 圆形版）
   AndroidManifest.xml
 ```
 
