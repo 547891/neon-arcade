@@ -3,16 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>霓虹游戏厅 · ARENA</title>
+<title>霓虹游戏厅 · ARENA 3D</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
   font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
-#game{display:block;width:100vw;height:100vh}
+canvas{display:block;position:absolute;left:0;top:0;width:100vw;height:100vh}
+#gl{z-index:1}
+#game{z-index:2}
+#fatal{display:none;position:absolute;z-index:9;inset:0;align-items:center;justify-content:center;
+  color:#cfe0ff;font-size:18px;text-align:center;padding:40px;line-height:1.7}
 </style>
 </head>
 <body>
+<canvas id="gl"></canvas>
 <canvas id="game"></canvas>
+<div id="fatal"></div>
+<script src="lib/three.min.js"></script>
 <script src="core.js"></script>
 <script src="games/neon.js"></script>
 <script src="games/craft3d.js"></script>
@@ -23,14 +30,20 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
   'use strict';
   var C = Core;
   C.init(document.getElementById('game'));
+  if (!window.THREE) {
+    var f = document.getElementById('fatal');
+    f.style.display = 'flex';
+    f.textContent = '3D 引擎加载失败，请重新安装本应用。';
+    return;
+  }
+  C.initGL(document.getElementById('gl'));
   C.initInput();
 
-  // ---- Hub scene ----
   var gameList = [
-    { id: 'neon',  name: '霓虹突袭',   en: 'NEON STRIKE',   desc: '横版太空射击 · 10 关',  c1: '#22d3ee', c2: '#a78bfa', icon: 'ship' },
-    { id: 'craft', name: '方块纪元3D', en: 'BLOCK REALM 3D', desc: '第一人称体素沙盒 · 四维度', c1: '#7ed957', c2: '#f5b642', icon: 'block' },
-    { id: 'brick', name: '幻彩打砖块', en: 'BRICK BREAKER', desc: '弹球消砖 · 10 关',      c1: '#f472b6', c2: '#fbbf24', icon: 'brick' },
-    { id: 'snake', name: '霓虹贪吃蛇', en: 'NEON SNAKE',    desc: '经典吞噬 · 10 关',      c1: '#34d399', c2: '#22d3ee', icon: 'snake' }
+    { id: 'neon',  name: '霓虹突袭',   en: 'NEON STRIKE 3D',  desc: '3D 太空射击 · 10 关',   c1: '#22d3ee', c2: '#a78bfa', icon: 'ship' },
+    { id: 'craft', name: '方块纪元',   en: 'BLOCK REALM 3D',  desc: '第一人称体素沙盒 · 四维度', c1: '#7ed957', c2: '#f5b642', icon: 'block' },
+    { id: 'brick', name: '幻彩打砖块', en: 'BRICK BREAKER 3D', desc: '3D 弹球消砖 · 10 关',   c1: '#f472b6', c2: '#fbbf24', icon: 'brick' },
+    { id: 'snake', name: '霓虹贪吃蛇', en: 'NEON SNAKE 3D',   desc: '3D 吞噬 · 10 关',       c1: '#34d399', c2: '#22d3ee', icon: 'snake' }
   ];
   var stars = [];
   for (var i = 0; i < 110; i++) stars.push({ x: Math.random() * C.VW, y: Math.random() * C.VH, s: Math.random() * 2 + .5, v: Math.random() * .5 + .15, h: Math.random() * .5 + .3 });
@@ -38,7 +51,8 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
 
   App.register('hub', function () {
     return {
-      enter: function () { t = 0; },
+      enter: function () { t = 0; C.set3D(false); },
+      exit: function () {},
       update: function () {
         t++;
         for (var i = 0; i < stars.length; i++) { var s = stars[i]; s.y += s.v; if (s.y > C.VH) { s.y = -3; s.x = Math.random() * C.VW; } }
@@ -51,10 +65,10 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
         for (var i = 0; i < stars.length; i++) { var s = stars[i]; ctx.globalAlpha = s.h; ctx.fillStyle = '#cfe0ff'; ctx.fillRect(s.x, s.y, s.s, s.s); }
         ctx.globalAlpha = 1;
 
-        C.text('霓虹游戏厅', C.VW / 2, 74, 52, '#e8f0ff', 'center', '900');
-        C.text('A R E N A   ·   四 大 游 戏   ·   全 部 可 通 关', C.VW / 2, 116, 16, '#8fa3c8', 'center', '700');
+        C.text('霓虹游戏厅', C.VW / 2, 68, 50, '#e8f0ff', 'center', '900');
+        C.text('A R E N A  3 D   ·   真 三 维 精 致 建 模   ·   全 部 可 通 关', C.VW / 2, 110, 15, '#8fa3c8', 'center', '700');
 
-        var cw = 400, ch = 150, gx = 30, gy = 158;
+        var cw = 400, ch = 150, gy = 150;
         for (var k = 0; k < gameList.length; k++) {
           var gm = gameList[k];
           var col = k % 2, row = Math.floor(k / 2);
@@ -66,7 +80,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
             App.go(gm.id);
           }
         }
-        C.text('点击游戏卡片开始 · 方块纪元为 3D 开放沙盒，其余三款各 10 关', C.VW / 2, C.VH - 30, 14, '#5f7197', 'center', '600');
+        C.text('点击卡片进入 · 四款游戏均为真 3D 建模 · 方块纪元为开放沙盒', C.VW / 2, C.VH - 26, 14, '#5f7197', 'center', '600');
       }
     };
   });
@@ -75,11 +89,10 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
     var pulse = .5 + .5 * Math.sin(t * .04);
     C.ctx.save();
     C.roundRect(x, y, w, h, 20, 'rgba(12,20,48,.92)', gm.c1, 2 + pulse);
-    // icon badge
     C.roundRect(x + 18, y + 22, 100, 100, 16, 'rgba(255,255,255,.05)', gm.c2, 1.5);
     drawIcon(gm.icon, x + 68, y + 72, gm.c1, gm.c2);
     C.text(gm.name, x + 138, y + 44, 28, '#eef4ff', 'left', '900');
-    C.text(gm.en, x + 139, y + 74, 13, gm.c1, 'left', '800');
+    C.text(gm.en, x + 139, y + 74, 12, gm.c1, 'left', '800');
     C.text(gm.desc, x + 138, y + 104, 15, '#9fb2d4', 'left', '600');
     var pr = parseInt(C.save.get('prog_' + gm.id, '0'), 10) || 0;
     var label = pr >= 10 ? '已通关 ★' : (pr > 0 ? '进度 ' + pr + '/10' : '未开始');
@@ -104,7 +117,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
     } else if (kind === 'brick') {
       for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) { ctx.fillStyle = (r + c) % 2 ? c1 : c2; ctx.fillRect(-27 + c * 18, -20 + r * 14, 16, 12); }
     } else if (kind === 'snake') {
-      ctx.beginPath();
       for (var i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(-22 + i * 11, Math.sin(i) * 8, 9 - i, 0, 6.283); ctx.fill(); }
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(26, -2, 3, 0, 6.283); ctx.fill();
     }
@@ -113,7 +125,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
 
   App.start('hub');
 
-  // Main loop（支持方块纪元设置的帧率上限）
+  // Main loop（支持帧率上限设置）
   var last = performance.now();
   function frame(now) {
     var raw = now - last;

@@ -46,6 +46,44 @@
   }
   function tone(freq, dur, vol) { sfx(freq, dur, 'sine', vol || 0.06); }
 
+  // ---------- WebGL 3D (Three.js) ----------
+  var glCanvas = null, renderer = null, threeOK = false, hudMode = false;
+  var glResizeCbs = [];
+  function initGL(cv) {
+    glCanvas = cv;
+    if (!global.THREE) { console.warn('THREE not loaded'); return; }
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: false, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      if (THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
+      threeOK = true;
+    } catch (e) { console.error('WebGL init failed:', e && e.message); renderer = null; }
+    resizeGL();
+    global.addEventListener('resize', resizeGL);
+  }
+  function resizeGL() {
+    if (!renderer) return;
+    var w = global.innerWidth || 960, h = global.innerHeight || 540;
+    renderer.setSize(w, h, false);
+    for (var i = 0; i < glResizeCbs.length; i++) { try { glResizeCbs[i](w, h); } catch (e) {} }
+  }
+  function render3D(scene, camera) {
+    if (!renderer || !scene || !camera) return;
+    try { renderer.render(scene, camera); } catch (e) { console.error('render3D:', e && e.message); }
+  }
+  function set3D(on) {
+    hudMode = !!on;
+    if (glCanvas) glCanvas.style.display = on ? 'block' : 'none';
+  }
+  // 清透明底，仅重设变换 —— 用于 3D 场景之上的 HUD（露出底层 WebGL）
+  function beginHUD() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(scale, 0, 0, scale, ox, oy);
+  }
+
   // ---------- Canvas / view ----------
   var canvas, ctx, scale = 1, ox = 0, oy = 0, dpr = 1;
   var resizeCbs = [];
@@ -162,9 +200,39 @@
     if (fw > 1) roundRect(x, y, fw, h, h / 2, color || '#22d3ee');
   }
 
+  // ---------- 3D helper: shared geometry/material caches + model builders ----------
+  var geoCache = {}, matCache = {};
+  function boxGeo(w, h, d) { var k = 'b' + w + '_' + h + '_' + d; return geoCache[k] || (geoCache[k] = new THREE.BoxGeometry(w, h, d)); }
+  function standard(color, opts) {
+    opts = opts || {};
+    var k = 'm' + color + '_' + (opts.emissive || 0) + '_' + (opts.rough || .7) + '_' + (opts.metal || .1) + '_' + (opts.flat ? 1 : 0);
+    if (matCache[k]) return matCache[k];
+    var m = new THREE.MeshStandardMaterial({
+      color: color, roughness: opts.rough === undefined ? .7 : opts.rough,
+      metalness: opts.metal === undefined ? .1 : opts.metal,
+      flatShading: !!opts.flat
+    });
+    if (opts.emissive) { m.emissive = new THREE.Color(opts.emissive); m.emissiveIntensity = opts.ei || .6; }
+    if (opts.transparent) { m.transparent = true; m.opacity = opts.opacity === undefined ? .6 : opts.opacity; }
+    return (matCache[k] = m);
+  }
+  // 造一个带描边发光感的基础网格（几何体+材质），可传 parent
+  function mesh(geo, mat, x, y, z, parent) {
+    var m = new THREE.Mesh(geo, mat);
+    if (x !== undefined) m.position.set(x, y, z);
+    m.castShadow = true; m.receiveShadow = true;
+    if (parent) parent.add(m);
+    return m;
+  }
+
   var Core = {
-    VW: VW, VH: VH,
+    VW: VW, VH: VH, THREE: global.THREE,
     init: init, resize: resize, onResize: function (f) { resizeCbs.push(f); },
+    initGL: initGL, resizeGL: resizeGL, render3D: render3D, set3D: set3D, beginHUD: beginHUD,
+    onResize3D: function (f) { glResizeCbs.push(f); },
+    get threeOK() { return threeOK; }, get hudMode() { return hudMode; },
+    get renderer() { return renderer; },
+    boxGeo: boxGeo, standard: standard, mesh: mesh,
     begin: begin, toLogic: toLogic,
     input: input, initInput: initInput, keyDown: keyDown, keyPress: keyPress, anyKey: anyKey,
     hit: hit, inRect: inRect, hitRect: inRect,

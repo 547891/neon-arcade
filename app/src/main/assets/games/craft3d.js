@@ -1,1066 +1,993 @@
-/* BLOCK REALM 3D - 真正的大体素沙盒：第一人称、四维度、挖矿建造、生物与筛龙BOSS
- * 纯 Canvas 2D 软件 3D 渲染（透视投影 + 面剔除 + 画家算法），无 WebGL 依赖。
- * 创新玩法：符文筛炼系统（把资源筛炼成能力符文）。
- */
-(function () {
+/* 方块纪元 3D — 真 WebGL 体素沙盒，四维度，精致组合建模，InstancedMesh 优化 */
+(function (global) {
   'use strict';
-  var C = Core, VW = C.VW, VH = C.VH;
 
-  // ---------- 方块类型 ----------
+  // ---------------- 常量 ----------------
+  var SX = 48, SZ = 48, MAXY = 12, EYE = 1.62, RAD = 0.32;
   var B = {
-    AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, ORE: 4, COAL: 5, WOOD: 6, LEAVES: 7,
-    WATER: 8, CANDY: 9, PASTEL: 10, RAINBOW: 11, NETHER: 12, QUARTZ: 13, LAVA: 14,
-    ENDSTONE: 15, OBSIDIAN: 16, GLOW: 17, PORTAL: 18, BEDROCK: 19, SIEVEORE: 20
-  };
-  // 每个方块的 [顶面色, 北南侧面色, 东西侧面色]（基础，可被维度调色覆盖）
-  var BC = {};
-  BC[B.GRASS] = ['#5fbf4a', '#7a5230', '#6c482a'];
-  BC[B.DIRT] = ['#8a5c38', '#7a5230', '#6c482a'];
-  BC[B.STONE] = ['#9aa0aa', '#878d97', '#7a808a'];
-  BC[B.ORE] = ['#e0c355', '#c9a83f', '#b89734'];
-  BC[B.COAL] = ['#4a4d57', '#3c3f48', '#333640'];
-  BC[B.WOOD] = ['#b98a4b', '#8b5a2b', '#7c4e25'];
-  BC[B.LEAVES] = ['#48a84a', '#3f9c3f', '#378a37'];
-  BC[B.WATER] = ['#4a90e2', '#3a7bd5', '#336cc0'];
-  BC[B.CANDY] = ['#ff9ecb', '#f78fbe', '#ea82b2'];
-  BC[B.PASTEL] = ['#ffd1ec', '#f7c4e0', '#edb8d6'];
-  BC[B.RAINBOW] = ['#ffd166', '#ff8fb1', '#8be0ff'];
-  BC[B.NETHER] = ['#8a3b34', '#7a2f2f', '#6c2929'];
-  BC[B.QUARTZ] = ['#f0e6da', '#e2d5c4', '#d4c5b2'];
-  BC[B.LAVA] = ['#ff7a2a', '#ff5a1a', '#e84810'];
-  BC[B.ENDSTONE] = ['#c2a9e8', '#b39ddb', '#a48dcc'];
-  BC[B.OBSIDIAN] = ['#3a2a64', '#2e2052', '#281b47'];
-  BC[B.GLOW] = ['#ffe08a', '#ffd166', '#f0c04d'];
-  BC[B.PORTAL] = ['#c98bff', '#a855f7', '#9333ea'];
-  BC[B.BEDROCK] = ['#2b2f3a', '#242833', '#1e222b'];
-  BC[B.SIEVEORE] = ['#b6ff9e', '#8ef07a', '#7adf66'];
-  function solid(id) { return id !== B.AIR && id !== B.WATER && id !== B.LAVA; }
-  function luminous(id) { return id === B.LAVA || id === B.GLOW || id === B.PORTAL || id === B.RAINBOW; }
-
-  // ---------- 维度定义 ----------
-  var DIMS = {
-    overworld: { name: '主世界', en: 'OVERWORLD', sky: ['#7ec8ff', '#cfeaff'], fog: '#bcdcff', ground: B.GRASS, sub: B.DIRT, stone: B.STONE, ore: B.ORE, rare: B.COAL, tree: true, water: true, next: 'nether' },
-    nether: { name: '下界', en: 'NETHER', sky: ['#5a1414', '#c0451f'], fog: '#7a2a1c', ground: B.NETHER, sub: B.NETHER, stone: B.NETHER, ore: B.QUARTZ, rare: B.GLOW, tree: false, lava: true, next: 'end' },
-    end: { name: '末地', en: 'THE END', sky: ['#1a0f2e', '#4a2a6e'], fog: '#2e1c4a', ground: B.ENDSTONE, sub: B.ENDSTONE, stone: B.ENDSTONE, ore: B.OBSIDIAN, rare: B.GLOW, tree: false, next: 'sieve' },
-    sieve: { name: '筛界', en: 'SIEVE REALM', sky: ['#ffd9ec', '#ffc0e0'], fog: '#ffd0e8', ground: B.CANDY, sub: B.PASTEL, stone: B.PASTEL, ore: B.RAINBOW, rare: B.SIEVEORE, tree: true, next: 'overworld' }
+    AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, WOOD: 4, LEAVES: 5, WATER: 6,
+    BEDROCK: 7, ORE: 8, OBSIDIAN: 9, PORTAL: 10,
+    NETHERRACK: 11, LAVA: 12, SOULSAND: 13,
+    ENDSTONE: 14, PURPUR: 15, ENDPORTAL: 16,
+    CANDY: 17, PINK: 18, SUGAR: 19, GLOW: 20
   };
   var DIMORDER = ['overworld', 'nether', 'end', 'sieve'];
-
-  // ---------- 生物模板 ----------
-  var CT = {
-    pig: { name: '猪', hp: 3, spd: 0.5, hostile: false, dmg: 0, col: '#f2a0b4', s: 0.9, drop: B.DIRT },
-    cow: { name: '牛', hp: 4, spd: 0.45, hostile: false, dmg: 0, col: '#a58260', s: 1.0, drop: B.GRASS },
-    zombie: { name: '僵尸', hp: 5, spd: 0.7, hostile: true, dmg: 1, col: '#6fb84f', s: 1.0, drop: B.COAL },
-    skeleton: { name: '骷髅', hp: 5, spd: 0.65, hostile: true, dmg: 1, col: '#e6e6e6', s: 1.0, ranged: true, drop: B.ORE },
-    spider: { name: '蜘蛛', hp: 4, spd: 0.95, hostile: true, dmg: 1, col: '#8a3a5e', s: 0.9, drop: B.COAL },
-    piglin: { name: '猪人', hp: 6, spd: 0.8, hostile: true, dmg: 1, col: '#d98a5a', s: 1.0, drop: B.QUARTZ },
-    ghast: { name: '恶魂', hp: 6, spd: 0.35, hostile: true, dmg: 2, col: '#f4eee0', s: 1.3, ranged: true, fly: true, drop: B.GLOW },
-    magma: { name: '岩浆怪', hp: 6, spd: 0.7, hostile: true, dmg: 1, col: '#ff7a3a', s: 0.9, drop: B.LAVA },
-    enderman: { name: '末影人', hp: 9, spd: 1.0, hostile: true, dmg: 2, col: '#4a3a6e', s: 1.1, drop: B.OBSIDIAN },
-    silverfish: { name: '末影蠹', hp: 3, spd: 0.9, hostile: true, dmg: 1, col: '#9aa0aa', s: 0.6, drop: B.ENDSTONE },
-    shaike: { name: '筛壳', hp: 5, spd: 0.8, hostile: true, dmg: 1, col: '#ff9ecb', s: 0.9, kawaii: true, drop: B.RAINBOW },
-    shaigu: { name: '筛髅', hp: 7, spd: 0.85, hostile: true, dmg: 1, col: '#fff0f7', s: 1.0, kawaii: true, drop: B.PASTEL },
-    shaokui: { name: '筛傀儡', hp: 22, spd: 0.5, hostile: true, dmg: 2, col: '#ff8fc0', s: 1.6, kawaii: true, elite: true, drop: B.SIEVEORE },
-    shailong: { name: '筛龙', hp: 140, spd: 0.62, hostile: true, dmg: 3, col: '#ff6fb5', s: 2.8, kawaii: true, boss: true, ranged: true, fly: true, drop: B.SIEVEORE }
+  var DIMS = {
+    overworld: { name: '主世界', en: 'OVERWORLD', ground: B.GRASS, sub: B.DIRT, stone: B.STONE,
+      sky: 0x87b9e8, fog: 0xbcd8f2, sun: 0xfff6d8, ambient: 0x6a86b0, water: B.WATER,
+      plants: true, portal: B.PORTAL, portalFrame: B.OBSIDIAN },
+    nether: { name: '下界', en: 'NETHER', ground: B.NETHERRACK, sub: B.NETHERRACK, stone: B.NETHERRACK,
+      sky: 0x3a0d14, fog: 0x5e1616, sun: 0xff8a5a, ambient: 0x8a3020, water: B.LAVA,
+      plants: false, portal: B.PORTAL, portalFrame: B.OBSIDIAN },
+    end: { name: '末地', en: 'THE END', ground: B.ENDSTONE, sub: B.ENDSTONE, stone: B.ENDSTONE,
+      sky: 0x140a26, fog: 0x2a1a48, sun: 0xd9c6ff, ambient: 0x3a2a6a, water: B.AIR,
+      plants: false, portal: B.ENDPORTAL, portalFrame: B.PURPUR },
+    sieve: { name: '筛界', en: 'SIEVE REALM', ground: B.CANDY, sub: B.PINK, stone: B.SUGAR,
+      sky: 0xffc9e6, fog: 0xffdcef, sun: 0xffffff, ambient: 0xffa8d0, water: B.AIR,
+      plants: true, portal: B.PORTAL, portalFrame: B.PINK }
   };
   var DIMMOBS = {
     overworld: ['pig', 'cow', 'zombie', 'skeleton', 'spider'],
-    nether: ['piglin', 'ghast', 'magma'],
-    end: ['enderman', 'silverfish', 'spider'],
-    sieve: ['shaike', 'shaigu', 'shaokui', 'shailong']
+    nether: ['pigman', 'ghast', 'magmacube', 'skeleton'],
+    end: ['enderman', 'endermite', 'spider'],
+    sieve: ['shaike', 'shailou', 'shaikuilei']
   };
+  var CT = {
+    pig:      { name: '猪', hp: 4, spd: 0.7, hostile: false, dmg: 0, col: 0xff9fbe },
+    cow:      { name: '牛', hp: 5, spd: 0.6, hostile: false, dmg: 0, col: 0xf2e6d8 },
+    zombie:   { name: '僵尸', hp: 8, spd: 0.9, hostile: true, dmg: 1, col: 0x7fb46a },
+    skeleton: { name: '骷髅', hp: 6, spd: 0.8, hostile: true, dmg: 1, col: 0xe8e8ee, ranged: true },
+    spider:   { name: '蜘蛛', hp: 7, spd: 1.15, hostile: true, dmg: 1, col: 0x3a2b4a },
+    pigman:   { name: '猪人', hp: 9, spd: 0.85, hostile: true, dmg: 2, col: 0xc65a7a },
+    ghast:    { name: '恶魂', hp: 6, spd: 0.4, hostile: true, dmg: 2, col: 0xfaf6ff, ranged: true, fly: true },
+    magmacube:{ name: '岩浆怪', hp: 8, spd: 0.7, hostile: true, dmg: 1, col: 0xff6a2a },
+    enderman: { name: '末影人', hp: 12, spd: 1.1, hostile: true, dmg: 2, col: 0x2a2138 },
+    endermite:{ name: '末影蠹', hp: 3, spd: 1.2, hostile: true, dmg: 1, col: 0x9a6ad0 },
+    shaike:   { name: '筛壳', hp: 7, spd: 0.9, hostile: true, dmg: 1, col: 0xffa8d6 },
+    shailou:  { name: '筛髅', hp: 9, spd: 1.0, hostile: true, dmg: 1, col: 0xfff0f6, ranged: true },
+    shaikuilei:{ name: '筛傀儡', hp: 20, spd: 0.55, hostile: true, dmg: 3, col: 0xff85c0, elite: true },
+    shailong: { name: '筛龙', hp: 140, spd: 0.5, hostile: true, dmg: 3, col: 0xff7fbf, boss: true, fly: true, ranged: true }
+  };
+  var RUNES = {
+    swift: { name: '迅捷', desc: '移动速度 +45%', cost: 8 },
+    guard: { name: '守护', desc: '受到伤害 -50%', cost: 10 },
+    flame: { name: '烈焰', desc: '攻击伤害 +2', cost: 12 },
+    might: { name: '巨力', desc: '挖掘范围 3×3', cost: 14 }
+  };
+  var ITEMS = [B.GRASS, B.DIRT, B.STONE, B.WOOD, B.LEAVES, B.WOOD, B.CANDY, B.PINK, B.GLOW, B.OBSIDIAN];
 
-  // ---------- 符文（创新玩法） ----------
-  var RUNES = [
-    { id: 'swift', name: '迅捷符文', desc: '移动速度 +45%', cost: B.SIEVEORE, n: 3 },
-    { id: 'guard', name: '守护符文', desc: '受到伤害 -50%', cost: B.STONE, n: 6 },
-    { id: 'flame', name: '烈焰符文', desc: '攻击伤害 +2', cost: B.COAL, n: 4 },
-    { id: 'mine', name: '巨力符文', desc: '挖掘范围 3×3', cost: B.ORE, n: 5 }
-  ];
-
-  // ---------- 世界 ----------
-  var SX = 40, SY = 8, SZ = 40, R = 11;
-  var worlds = {};           // dim -> Uint8Array
-  var portals = {};          // dim -> [{x,z}]
-  var state, dim, world, cam, vel, hp, maxHp, inv, sel, mobs, drops, ebullets, particles;
-  var atkCd, hurtCd, frame, message, messageT, shake, won, runes, walk, digAnim, placeAnim;
+  // ---------------- 状态 ----------------
+  var THREE = global.THREE, C = global.Core;
+  var scene, camera, sun, hemi, amb, fog, renderer;
+  var worlds = {}, portals = {}, dim = 'overworld', won = false;
+  var world, mobs = [], drops = [], ebullets = [], particles = [];
+  var cam = { x: 24.5, y: 8, z: 30.5, yaw: 0, pitch: -0.05 };
+  var vel = { y: 0 }, onGround = false;
+  var hp = 10, maxHp = 10, inv = {}, sel = B.DIRT, selIdx = 0, runes = [];
+  var atkCd = 0, hurtCd = 0, digAnim = 0, placeAnim = 0, frame = 0;
+  var message = '', messageT = 0, shake = 0, walk = 0;
+  var state = 'play', showCraft = false, showSettings = false;
   var joy = { active: false, id: -1, bx: 0, by: 0, dx: 0, dy: 0 };
   var look = { active: false, id: -1, lx: 0, ly: 0 };
-  var btn = {};              // 屏幕按钮命中区
-  var showCraft = false;
-  var showSettings = false;
+  var mTouch = {}, pendingTap = null, pendingJump = false;
+  var btn = {};
+  var settings = { render: 16, quality: 'high', fps: 0 };
+  var meshDirty = true, lastCellX = -999, lastCellZ = -999, lastR = -1;
+  var blockMeshes = [], waterMesh = null, portalMeshes = [];
+  var texCache = {}, matCache = {}, mobGeoCache = {};
+  var testHook = null;
 
-  // ---------- 设置（渲染距离 / 画质 / 帧率）----------
-  var QUALITY_PRESETS = {
-    low:    { label: '流畅', fog: false, stroke: false, particles: 0, entDetail: false, sunGlow: false, mobDist: 1.0 },
-    medium: { label: '标准', fog: true,  stroke: true,  particles: 1, entDetail: true,  sunGlow: true,  mobDist: 1.3 },
-    high:   { label: '高清', fog: true,  stroke: true,  particles: 2, entDetail: true,  sunGlow: true,  mobDist: 1.8 }
+  var QUALITY = {
+    low:    { shadow: false, shadowSize: 512, particle: 0.4, pixel: 1,   mobDetail: false, glow: false, far: 0.7 },
+    medium: { shadow: true,  shadowSize: 768, particle: 0.7, pixel: 1.25,mobDetail: true,  glow: true,  far: 0.9 },
+    high:   { shadow: true,  shadowSize: 1024,particle: 1,  pixel: 1.5, mobDetail: true,  glow: true,  far: 1.0 }
   };
-  var settings = { render: 16, quality: 'medium', fps: 0 }; // fps: 0=不限
+  function q() { return QUALITY[settings.quality] || QUALITY.high; }
+  function R() { return settings.render; }
+
+  // ---------------- 工具 ----------------
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+  function hash(n) { var x = Math.sin(n) * 43758.5453; return x - Math.floor(x); }
+  function hasRune(r) { return runes.indexOf(r) >= 0; }
+  function idx(x, y, z) { return (y * SZ + z) * SX + x; }
+  function inWorld(x, y, z) { return x >= 0 && x < SX && z >= 0 && z < SZ && y >= 0 && y < MAXY; }
+  function getB(x, y, z) {
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    if (!inWorld(x, y, z)) return y < 0 ? B.BEDROCK : B.AIR;
+    return world[idx(x, y, z)];
+  }
+  function setB(x, y, z, v) {
+    if (!inWorld(x, y, z)) return;
+    world[idx(x, y, z)] = v; meshDirty = true;
+  }
+  function solid(v) { return v !== B.AIR && v !== B.WATER && v !== B.LAVA && v !== B.PORTAL && v !== B.ENDPORTAL; }
+  function toast(msg) { message = msg; messageT = 120; }
+
   function loadSettings() {
     try {
-      var raw = C.save.get('craft_settings', '');
-      if (raw) {
-        var o = JSON.parse(raw);
-        if (typeof o.render === 'number') settings.render = Math.max(8, Math.min(24, o.render));
-        if (QUALITY_PRESETS[o.quality]) settings.quality = o.quality;
-        if (typeof o.fps === 'number') settings.fps = o.fps;
+      var s = JSON.parse(C.save.get('craft_settings', 'null'));
+      if (s && typeof s === 'object') {
+        settings.render = clamp((s.render | 0) || 16, 8, 24);
+        settings.quality = QUALITY[s.quality] ? s.quality : 'high';
+        settings.fps = clamp(s.fps | 0, 0, 60);
       }
     } catch (e) {}
-    R = settings.render;
+    applySettings();
   }
   function saveSettings() {
-    try { C.save.set('craft_settings', JSON.stringify(settings)); } catch (e) {}
-    R = settings.render;
+    C.save.set('craft_settings', JSON.stringify(settings));
+    applySettings();
   }
-  function preset() { return QUALITY_PRESETS[settings.quality]; }
-
-  // ---------- 多点触控（独立追踪每根手指，绕开 core 单指 pointer）----------
-  // 触点角色：'joy'=左下摇杆, 'look'=拖动视角, 'ui'=屏幕按钮/面板
-  var mTouch = {};        // identifier -> { x, y, role }
-  var pendingTap = null;  // 本帧待处理的 UI 点击（注入 core pointer 以复用 hit 逻辑）
-  var joyBase = null;     // 摇杆触点按下的中心点
-  function mRole(x, y) {
-    if (showCraft || showSettings) return 'ui';          // 面板打开时整屏按 UI 处理
-    if (x < 200 && y > VH - 200) return 'joy';            // 左下摇杆区
-    if (y > VH - 150) return 'ui';                        // 底部按钮/物品栏
-    if (x > VW - 150 && y < 80) return 'ui';              // 右上设置按钮
-    return 'look';                                        // 其余为拖动视角
-  }
-  function mPos(t) { return C.toLogic(t.clientX, t.clientY); }
-  function mStart(e) {
-    for (var i = 0; i < e.changedTouches.length; i++) {
-      var t = e.changedTouches[i], p = mPos(t), role = mRole(p.x, p.y);
-      mTouch[t.identifier] = { x: p.x, y: p.y, role: role };
-      if (role === 'joy') {
-        joy.active = true; joy.id = t.identifier;
-        joyBase = { x: p.x, y: p.y }; joy.dx = 0; joy.dy = 0;
-      } else if (role === 'look') {
-        look.active = true; look.id = t.identifier; look.lx = p.x; look.ly = p.y;
-      } else if (role === 'ui') {
-        pendingTap = { x: p.x, y: p.y, id: t.identifier };
-      }
+  function applySettings() {
+    if (renderer) {
+      var px = Math.min(global.devicePixelRatio || 1, q().pixel);
+      renderer.setPixelRatio(px);
+      if (renderer.shadowMap) renderer.shadowMap.enabled = q().shadow;
     }
-    C.unlockAudio();
-    if (e.cancelable) e.preventDefault();
-  }
-  function mMove(e) {
-    for (var i = 0; i < e.changedTouches.length; i++) {
-      var t = e.changedTouches[i], rec = mTouch[t.identifier];
-      if (!rec) continue;
-      var p = mPos(t); rec.x = p.x; rec.y = p.y;
-      if (rec.role === 'joy' && joyBase) {
-        var dx = p.x - joyBase.x, dy = p.y - joyBase.y, mag = Math.sqrt(dx * dx + dy * dy), cap = 46;
-        if (mag > cap) { dx = dx / mag * cap; dy = dy / mag * cap; }
-        joy.dx = dx / cap; joy.dy = dy / cap;
-      } else if (rec.role === 'look') {
-        look.dx = (look.dx || 0) + (p.x - look.lx);
-        look.dy = (look.dy || 0) + (p.y - look.ly);
-        look.lx = p.x; look.ly = p.y;
-      }
+    if (sun && sun.shadow && sun.shadow.mapSize) {
+      sun.shadow.mapSize.set(q().shadowSize, q().shadowSize);
+      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     }
-    if (e.cancelable) e.preventDefault();
-  }
-  function mEnd(e) {
-    for (var i = 0; i < e.changedTouches.length; i++) {
-      var t = e.changedTouches[i], rec = mTouch[t.identifier];
-      if (!rec) continue;
-      if (rec.role === 'joy') { joy.active = false; joy.dx = 0; joy.dy = 0; joyBase = null; }
-      if (rec.role === 'look' && look.id === t.identifier) { look.active = false; look.id = -1; }
-      delete mTouch[t.identifier];
-    }
-    if (e.cancelable) e.preventDefault();
-  }
-  var mBound = false;
-  function bindTouch() {
-    if (mBound) return;
-    var cv = C.canvas;
-    cv.addEventListener('touchstart', mStart, { passive: false });
-    cv.addEventListener('touchmove', mMove, { passive: false });
-    cv.addEventListener('touchend', mEnd, { passive: false });
-    cv.addEventListener('touchcancel', mEnd, { passive: false });
-    mBound = true;
-  }
-  function unbindTouch() {
-    if (!mBound) return;
-    var cv = C.canvas;
-    cv.removeEventListener('touchstart', mStart);
-    cv.removeEventListener('touchmove', mMove);
-    cv.removeEventListener('touchend', mEnd);
-    cv.removeEventListener('touchcancel', mEnd);
-    mBound = false; mTouch = {}; joy.active = false; look.active = false; joyBase = null; pendingTap = null;
+    global.__FPS_CAP = settings.fps;
+    meshDirty = true; lastR = -1;
   }
 
-  function idx(x, y, z) { return (y * SZ + z) * SX + x; }
-  function inWorld(x, y, z) { return x >= 0 && x < SX && z >= 0 && z < SZ && y >= 0 && y < SY; }
-  function getB(x, y, z) { return inWorld(x, y, z) ? world[idx(x, y, z)] : B.BEDROCK; }
-  function setB(x, y, z, v) { if (inWorld(x, y, z)) world[idx(x, y, z)] = v; }
-  function hash(x, z, s) { var n = Math.sin(x * 127.1 + z * 311.7 + s * 74.7) * 43758.5453; return n - Math.floor(n); }
-  function noise(x, z, s) { return (Math.sin(x * .55 + s) + Math.sin(z * .6 - s) + Math.sin((x + z) * .33 + s * 2)) / 3 + (hash(Math.floor(x), Math.floor(z), s) - .5) * .5; }
-  function surfaceY(x, z, s) { return Math.max(2, Math.min(SY - 3, Math.round(3.2 + noise(x, z, s) * 1.6))); }
-  function rnd(a, b) { return a + Math.random() * (b - a); }
+  // ---------------- 纹理（程序化像素图） ----------------
+  function blockTexture(type) {
+    if (texCache[type]) return texCache[type];
+    var cv = document.createElement('canvas'); cv.width = cv.height = 16;
+    var g = cv.getContext('2d');
+    var pal = {
+      1: ['#5faa42', '#6cbd4a', '#4f9638', '#79c452'], 2: ['#8a6242', '#7a5639', '#9a7050', '#6d4c31'],
+      3: ['#9098a2', '#7e8792', '#a2aab4', '#6e7783'], 4: ['#7a5533', '#6b4a2c', '#8d6540', '#5d4026'],
+      5: ['#3f8a3a', '#4f9c46', '#35732f', '#2f6829'], 6: ['#3f7fd8', '#4f92e8', '#3568bd', '#5aa0f0'],
+      7: ['#3a3f48', '#2e333b', '#4a5059', '#262a31'], 8: ['#8a929c', '#c9a94a', '#e8cf6a', '#7d848e'],
+      9: ['#241a35', '#312447', '#1b1329', '#3a2b52'], 10: ['#9a5cf0', '#b07aff', '#7c3ad6', '#c89bff'],
+      11: ['#7a2418', '#8e2c1c', '#661c12', '#a03a24'], 12: ['#ff6a1a', '#ff9a2a', '#e04a0a', '#ffc04a'],
+      13: ['#3a3048', '#463954', '#2f273c', '#514360'], 14: ['#c9c2a8', '#d8d0b8', '#b7ae94', '#e2dbca'],
+      15: ['#9a6ac0', '#ac80d4', '#8555ad', '#bd92e0'], 16: ['#b07ae8', '#d0a0ff', '#8f5ac8', '#e0bcff'],
+      17: ['#ff9fc8', '#ffb7d8', '#ff86b8', '#ffcde2'], 18: ['#ff7fb4', '#ff9cc6', '#f2679f', '#ffb3d1'],
+      19: ['#fdf3fb', '#f6e8f4', '#fff9fe', '#eeddec'], 20: ['#ffe57a', '#fff3a8', '#ffd24a', '#fffbe0']
+    };
+    var p = pal[type] || pal[3];
+    for (var y = 0; y < 16; y++) for (var x = 0; x < 16; x++) {
+      var n = hash(x * 12.9898 + y * 78.233 + type * 3.17);
+      g.fillStyle = p[(n * p.length) | 0]; g.fillRect(x, y, 1, 1);
+    }
+    if (type === B.GRASS) { g.fillStyle = '#74c452'; g.fillRect(0, 0, 16, 2); g.fillStyle = '#5fa844'; g.fillRect(0, 2, 16, 1); }
+    if (type === B.WOOD || type === B.PURPUR) for (var k = 2; k < 16; k += 4) { g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(k, 0, 1, 16); }
+    if (type === B.CANDY || type === B.PINK) {
+      g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 2;
+      for (var s = -16; s < 32; s += 7) { g.beginPath(); g.moveTo(s, 0); g.lineTo(s + 16, 16); g.stroke(); }
+    }
+    if (type === B.GLOW || type === B.LAVA || type === B.PORTAL || type === B.ENDPORTAL) {
+      g.fillStyle = 'rgba(255,255,255,.22)';
+      for (var q2 = 0; q2 < 6; q2++) g.fillRect((hash(q2 + type) * 16) | 0, (hash(q2 * 3 + type) * 16) | 0, 2, 2);
+    }
+    var t = new THREE.CanvasTexture(cv);
+    t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestMipmapNearestFilter;
+    if (THREE.sRGBEncoding !== undefined) t.encoding = THREE.sRGBEncoding;
+    texCache[type] = t; return t;
+  }
+  function blockMat(type, transparent) {
+    var key = type + '_' + (transparent ? 1 : 0);
+    if (matCache[key]) return matCache[key];
+    var m0 = { map: blockTexture(type) };
+    var glows = [B.GLOW, B.LAVA, B.PORTAL, B.ENDPORTAL];
+    if (glows.indexOf(type) >= 0) { m0.emissive = new THREE.Color(type === B.LAVA ? 0xff5a00 : (type === B.PORTAL || type === B.ENDPORTAL ? 0x8a3aff : 0xffd24a)); m0.emissiveIntensity = 0.85; }
+    if (transparent) { m0.transparent = true; m0.opacity = 0.72; m0.depthWrite = false; }
+    var m = new THREE.MeshLambertMaterial(m0);
+    matCache[key] = m; return m;
+  }
 
+  // ---------------- 地形生成 ----------------
+  function surfaceY(x, z, seed) {
+    var h = 5 + Math.sin(x * 0.28 + seed) * 1.6 + Math.cos(z * 0.24 + seed * 1.3) * 1.5 + (hash(x * 3.1 + z * 7.7 + seed) - 0.5) * 1.2;
+    return Math.max(2, Math.min(9, Math.round(h)));
+  }
+  function platY() { return 5; }
   function genWorld(dkey) {
-    var D = DIMS[dkey], arr = new Uint8Array(SX * SY * SZ), seed = DIMORDER.indexOf(dkey) * 3 + 1;
+    var D = DIMS[dkey], a = new Uint8Array(SX * SZ * MAXY);
+    var seed = DIMORDER.indexOf(dkey) * 7 + 3;
+    function put(x, y, z, v) { if (inWorld(x, y, z)) a[idx(x, y, z)] = v; }
     for (var x = 0; x < SX; x++) for (var z = 0; z < SZ; z++) {
-      var h = surfaceY(x, z, seed);
-      for (var y = 0; y < SY; y++) {
-        var id = B.AIR;
-        if (y <= h - 3) id = D.stone;
-        else if (y === h - 2) id = D.stone;
-        else if (y === h - 1) id = D.sub;
-        else if (y === h) id = D.ground;
-        if (y < h - 1 && y > 0) {
-          var hr = hash(x * 7 + y, z * 13, seed + 9);
-          if (hr > .93) id = D.ore;
-          else if (hr < .035) id = D.rare;
-        }
-        // 液体洼地
-        if (y === h && D.water && hash(x, z, seed + 4) > .92) id = B.WATER;
-        if (y === h && D.lava && hash(x, z, seed + 4) > .92) id = B.LAVA;
-        arr[idx(x, y, z)] = id;
+      var sy = surfaceY(x, z, seed);
+      for (var y = 0; y <= sy; y++) {
+        var v = y === sy ? D.ground : (y > sy - 3 ? D.sub : D.stone);
+        if (y < 3 && hash(x * 5 + z * 11 + y) > 0.93 && dkey === 'overworld') v = B.ORE;
+        if (y === 0) v = B.BEDROCK;
+        put(x, y, z, v);
       }
-      // 树
-      if (D.tree && hash(x, z, seed + 21) > .965 && x > 2 && x < SX - 3 && z > 2 && z < SZ - 3) {
-        var trunk = dkey === 'sieve' ? B.WOOD : B.WOOD;
+      if (D.water !== B.AIR && sy < 4) for (var wy = sy + 1; wy <= 4; wy++) put(x, wy, z, D.water);
+      if (D.plants && sy > 3 && hash(x * 2.3 + z * 9.1 + seed) > 0.965 && !(x > SX / 2 - 8 && x < SX / 2 + 10 && z > SZ / 2 - 6 && z < SZ / 2 + 12)) {
+        var th = 3 + ((hash(x + z * 4) * 2) | 0);
+        var trunk = dkey === 'sieve' ? B.PINK : B.WOOD;
         var leaf = dkey === 'sieve' ? B.CANDY : B.LEAVES;
-        for (var t = 1; t <= 3; t++) setArr(arr, x, h + t, z, trunk);
-        for (var lx = -2; lx <= 2; lx++) for (var lz = -2; lz <= 2; lz++) for (var ly = 3; ly <= 4; ly++) {
-          if (Math.abs(lx) + Math.abs(lz) + (ly - 3) <= 3) setArr(arr, x + lx, h + ly, z + lz, leaf);
+        for (var t = 1; t <= th; t++) put(x, sy + t, z, trunk);
+        for (var ly = sy + th - 1; ly <= sy + th + 1; ly++) for (var dx = -2; dx <= 2; dx++) for (var dz = -2; dz <= 2; dz++) {
+          if (Math.abs(dx) + Math.abs(dz) <= 2 && !(dx === 0 && dz === 0 && ly === sy + th + 1)) put(x + dx, ly, z + dz, leaf);
         }
       }
-      // 末地黑曜石柱
-      if (dkey === 'end' && hash(x, z, seed + 33) > .98) {
-        for (var p = 1; p <= 4; p++) setArr(arr, x, h + p, z, B.OBSIDIAN);
-      }
     }
-    // 传送门：建在中心偏一点的空地
     var px = Math.floor(SX / 2), pz = Math.floor(SZ / 2);
-    // 找一块平整基座高度：取中心附近的平均地表高度
-    var baseH = 3;
-    for (var bx = -4; bx <= 8; bx++) for (var bz = -1; bz <= 6; bz++) baseH += surfaceY(px + bx, pz + bz, seed);
-    baseH = Math.round(baseH / (13 * 8));
-    baseH = Math.max(2, Math.min(SY - 5, baseH));
-    // 削平出生平台（传送门前方 z=pz..pz+7，宽 x=px-4..px+4）为统一高度
-    for (var fx = -4; fx <= 4; fx++) for (var fz = -1; fz <= 7; fz++) {
-      for (var fy = 0; fy < SY; fy++) {
-        if (fy < baseH - 1) setArr(arr, px + fx, fy, pz + fz, D.stone);
-        else if (fy === baseH - 1) setArr(arr, px + fx, fy, pz + fz, D.sub);
-        else if (fy === baseH) setArr(arr, px + fx, fy, pz + fz, D.ground);
-        else setArr(arr, px + fx, fy, pz + fz, B.AIR); // 清空上方，保证开阔
-      }
+    var plat = platY();
+    for (var fx = -5; fx <= 6; fx++) for (var fz = -3; fz <= 9; fz++) {
+      var xx = px + fx, zz = pz + fz;
+      for (var yy = plat + 1; yy < MAXY; yy++) put(xx, yy, zz, B.AIR);
+      for (var yf = 0; yf < plat; yf++) put(xx, yf, zz, yf === 0 ? B.BEDROCK : (yf === plat - 1 ? D.ground : D.sub));
     }
-    var ph = baseH + 1;
-    // 传送门立在平台起点
-    for (var a = 0; a < 3; a++) for (var b = 0; b < 4; b++) {
-      var edge = (a === 0 || a === 2 || b === 0 || b === 3);
-      setArr(arr, px + a - 1, ph + b, pz - 1, edge ? B.OBSIDIAN : B.PORTAL);
+    var gz = pz - 2;
+    for (var gx = -2; gx <= 2; gx++) {
+      put(px + gx, plat, gz, D.portalFrame); put(px + gx, plat + 4, gz, D.portalFrame);
+      if (gx === -2 || gx === 2) for (var gy = 1; gy < 4; gy++) put(px + gx, plat + gy, gz, D.portalFrame);
+      else for (var gy2 = 1; gy2 < 4; gy2++) put(px + gx, plat + gy2, gz, D.portal);
     }
-    worlds[dkey] = arr;
-    portals[dkey] = [{ x: px, z: pz - 1, y: ph, spawnY: baseH + 1 }];
-    return arr;
+    worlds[dkey] = a;
+    portals[dkey] = { x: px + 0.5, y: plat, z: gz };
+    return a;
   }
-  function setArr(arr, x, y, z, v) { if (x >= 0 && x < SX && z >= 0 && z < SZ && y >= 0 && y < SY) arr[idx(x, y, z)] = v; }
+  function spawnPoint(dkey) {
+    var P = portals[dkey];
+    return { x: P.x, y: platY() + EYE, z: P.z + 5.5, yaw: Math.PI, pitch: -0.04 };
+  }
 
+  // ---------------- 精致生物建模 ----------------
+  function geoBox(w, h, d) { var k = 'b' + w + '_' + h + '_' + d; return mobGeoCache[k] || (mobGeoCache[k] = new THREE.BoxGeometry(w, h, d)); }
+  function geoSph(r, w, h) { var k = 's' + r + '_' + w + '_' + h; return mobGeoCache[k] || (mobGeoCache[k] = new THREE.SphereGeometry(r, w || 10, h || 8)); }
+  function geoCone(r, h, s) { var k = 'c' + r + '_' + h + '_' + s; return mobGeoCache[k] || (mobGeoCache[k] = new THREE.ConeGeometry(r, h, s || 8)); }
+  function mat(color, emissive) {
+    var k = 'mm' + color + '_' + (emissive || 0);
+    if (matCache[k]) return matCache[k];
+    var o = { color: color, flatShading: true };
+    if (emissive) { o.emissive = new THREE.Color(emissive); o.emissiveIntensity = 0.5; }
+    return (matCache[k] = new THREE.MeshLambertMaterial(o));
+  }
+  function part(g, geo, color, x, y, z, sx, sy, sz, emissive) {
+    var m = new THREE.Mesh(geo, mat(color, emissive));
+    m.position.set(x, y, z);
+    if (sx !== undefined) m.scale.set(sx, sy, sz);
+    m.castShadow = true; m.receiveShadow = false;
+    g.add(m); return m;
+  }
+  function eyes(g, y, z, spread, col) {
+    part(g, geoSph(0.075, 8, 6), col || 0x141018, -spread, y, z);
+    part(g, geoSph(0.075, 8, 6), col || 0x141018, spread, y, z);
+  }
+  function legs(g, color, y, spread, h) {
+    part(g, geoBox(0.12, h, 0.12), color, -spread, y, spread * 0.7);
+    part(g, geoBox(0.12, h, 0.12), color, spread, y, spread * 0.7);
+    part(g, geoBox(0.12, h, 0.12), color, -spread, y, -spread * 0.7);
+    part(g, geoBox(0.12, h, 0.12), color, spread, y, -spread * 0.7);
+  }
+  function buildMob(type) {
+    var g = new THREE.Group(), t = CT[type], c = t.col;
+    switch (type) {
+      case 'pig':
+        part(g, geoBox(0.9, 0.62, 1.15), c, 0, 0.62, 0);
+        part(g, geoBox(0.55, 0.5, 0.5), c, 0, 0.72, 0.7);
+        part(g, geoCone(0.09, 0.16, 8), 0xe07a9c, 0, 0.66, 0.98, 1, 1, 1).rotation.x = Math.PI / 2;
+        legs(g, 0xe089a8, 0.2, 0.3, 0.4); eyes(g, 0.8, 0.94, 0.18);
+        part(g, geoCone(0.1, 0.2, 4), c, -0.2, 1.02, 0.68);
+        part(g, geoCone(0.1, 0.2, 4), c, 0.2, 1.02, 0.68);
+        break;
+      case 'cow':
+        part(g, geoBox(0.95, 0.68, 1.2), c, 0, 0.7, 0);
+        part(g, geoBox(0.3, 0.3, 0.3), 0x3a3028, -0.3, 0.75, 0.2);
+        part(g, geoBox(0.28, 0.28, 0.28), 0x3a3028, 0.32, 0.8, -0.3);
+        part(g, geoBox(0.55, 0.5, 0.5), c, 0, 0.8, 0.72);
+        part(g, geoSph(0.13, 8, 6), 0xe8b0a0, 0, 0.72, 0.99);
+        legs(g, 0x8a7060, 0.22, 0.32, 0.44); eyes(g, 0.88, 0.96, 0.19);
+        part(g, geoCone(0.07, 0.2, 6), 0xf0e6d0, -0.26, 1.1, 0.66);
+        part(g, geoCone(0.07, 0.2, 6), 0xf0e6d0, 0.26, 1.1, 0.66);
+        break;
+      case 'zombie':
+        part(g, geoBox(0.55, 0.75, 0.3), 0x3f6fa0, 0, 0.85, 0);
+        part(g, geoBox(0.52, 0.52, 0.5), c, 0, 1.5, 0);
+        part(g, geoBox(0.14, 0.6, 0.14), c, -0.42, 1.0, 0.1, 1, 1, 1).rotation.x = -0.5;
+        part(g, geoBox(0.14, 0.6, 0.14), c, 0.42, 1.0, 0.1, 1, 1, 1).rotation.x = -0.5;
+        legs(g, 0x2f4a70, 0.25, 0.16, 0.5); eyes(g, 1.55, 0.27, 0.14, 0xff4a5a);
+        break;
+      case 'skeleton':
+        part(g, geoBox(0.42, 0.7, 0.24), c, 0, 0.88, 0);
+        for (var i = -1; i <= 1; i++) part(g, geoBox(0.4, 0.05, 0.24), 0xd0d0d8, 0, 0.68 + i * 0.16, 0.13);
+        part(g, geoSph(0.3, 10, 8), c, 0, 1.5, 0);
+        part(g, geoBox(0.12, 0.65, 0.12), c, -0.36, 0.95, 0);
+        part(g, geoBox(0.12, 0.65, 0.12), c, 0.36, 0.95, 0);
+        legs(g, c, 0.25, 0.14, 0.5); eyes(g, 1.52, 0.28, 0.13, 0x2a1a2a);
+        break;
+      case 'spider':
+        part(g, geoSph(0.34, 10, 8), c, 0, 0.4, -0.15);
+        part(g, geoSph(0.24, 10, 8), 0x4a3558, 0, 0.4, 0.28);
+        for (var l = 0; l < 4; l++) for (var sd = -1; sd <= 1; sd += 2) {
+          var leg = part(g, geoBox(0.07, 0.07, 0.75), 0x2e2338, sd * 0.5, 0.42, -0.3 + l * 0.22);
+          leg.rotation.y = sd * 0.7; leg.rotation.z = sd * 0.25;
+        }
+        eyes(g, 0.48, 0.5, 0.1, 0xff5a6a);
+        break;
+      case 'pigman':
+        part(g, geoBox(0.6, 0.8, 0.34), c, 0, 0.9, 0);
+        part(g, geoBox(0.54, 0.5, 0.5), c, 0, 1.58, 0);
+        part(g, geoBox(0.14, 0.7, 0.14), c, -0.46, 1.05, 0);
+        part(g, geoBox(0.14, 0.7, 0.14), c, 0.46, 1.05, 0);
+        legs(g, 0x8a3a52, 0.25, 0.17, 0.5); eyes(g, 1.62, 0.28, 0.15, 0x6affd0);
+        break;
+      case 'ghast':
+        part(g, geoBox(1.05, 1.05, 1.05), c, 0, 1.4, 0);
+        eyes(g, 1.5, 0.54, 0.28, 0xff5a5a);
+        part(g, geoBox(0.3, 0.2, 0.05), 0x4a2a3a, 0, 1.15, 0.55);
+        for (var tt = 0; tt < 4; tt++) part(g, geoBox(0.1, 0.45, 0.1), c, -0.35 + tt * 0.23, 0.85, 0.2);
+        break;
+      case 'magmacube':
+        part(g, geoBox(0.85, 0.75, 0.85), c, 0, 0.5, 0, 1, 1, 1, 0xff4a00);
+        part(g, geoBox(0.6, 0.1, 0.6), 0xffc04a, 0, 0.9, 0, 1, 1, 1, 0xff8a00);
+        eyes(g, 0.55, 0.44, 0.18, 0x2a1000);
+        break;
+      case 'enderman':
+        part(g, geoBox(0.42, 1.05, 0.34), c, 0, 1.15, 0);
+        part(g, geoBox(0.5, 0.52, 0.48), c, 0, 1.95, 0);
+        part(g, geoBox(0.1, 0.85, 0.1), c, -0.36, 1.1, 0);
+        part(g, geoBox(0.1, 0.85, 0.1), c, 0.36, 1.1, 0);
+        legs(g, c, 0.4, 0.13, 0.8); eyes(g, 1.98, 0.26, 0.15, 0xc07aff);
+        break;
+      case 'endermite':
+        part(g, geoBox(0.4, 0.35, 0.7), c, 0, 0.28, 0);
+        for (var es = -1; es <= 1; es += 2) part(g, geoCone(0.08, 0.2, 5), 0xd0a0ff, es * 0.14, 0.5, 0.2);
+        eyes(g, 0.3, 0.37, 0.1, 0xffffff);
+        break;
+      case 'shaike':
+        part(g, geoSph(0.36, 12, 10), c, 0, 0.42, 0);
+        part(g, geoCone(0.42, 0.35, 8), 0xffd0e8, 0, 0.74, -0.05);
+        part(g, geoSph(0.09, 10, 8), 0xffffff, -0.13, 0.48, 0.32);
+        part(g, geoSph(0.09, 10, 8), 0xffffff, 0.13, 0.48, 0.32);
+        part(g, geoSph(0.05, 8, 6), 0x3a1a2a, -0.13, 0.48, 0.39);
+        part(g, geoSph(0.05, 8, 6), 0x3a1a2a, 0.13, 0.48, 0.39);
+        part(g, geoSph(0.07, 8, 6), 0xff6a9c, -0.24, 0.36, 0.28);
+        part(g, geoSph(0.07, 8, 6), 0xff6a9c, 0.24, 0.36, 0.28);
+        break;
+      case 'shailou':
+        part(g, geoBox(0.5, 0.7, 0.28), 0xfff0f6, 0, 0.85, 0);
+        part(g, geoSph(0.32, 10, 8), 0xfff4f8, 0, 1.5, 0);
+        part(g, geoBox(0.1, 0.6, 0.1), 0xfff0f6, -0.4, 1.0, 0);
+        part(g, geoBox(0.1, 0.6, 0.1), 0xfff0f6, 0.4, 1.0, 0);
+        legs(g, 0xffe6f0, 0.25, 0.14, 0.5); eyes(g, 1.55, 0.3, 0.14, 0xff5a9c);
+        part(g, geoCone(0.07, 0.28, 5), 0xff8fc0, 0.05, 1.9, 0);
+        break;
+      case 'shaikuilei':
+        part(g, geoBox(0.95, 1.1, 0.6), c, 0, 1.25, 0);
+        part(g, geoBox(0.75, 0.7, 0.7), 0xffb0d4, 0, 2.15, 0);
+        part(g, geoBox(0.32, 0.9, 0.32), c, -0.72, 1.2, 0);
+        part(g, geoBox(0.32, 0.9, 0.32), c, 0.72, 1.2, 0);
+        part(g, geoBox(0.45, 0.45, 0.45), 0xd8d0e0, -0.72, 0.72, 0.05);
+        part(g, geoBox(0.45, 0.45, 0.45), 0xd8d0e0, 0.72, 0.72, 0.05);
+        legs(g, 0xe0609c, 0.35, 0.26, 0.7); eyes(g, 2.2, 0.38, 0.18, 0x7affce);
+        part(g, geoBox(0.4, 0.08, 0.05), 0x8a3a60, 0, 1.9, 0.38);
+        break;
+      case 'shailong':
+        part(g, geoSph(1.15, 16, 12), c, 0, 1.7, -0.2);
+        part(g, geoSph(0.75, 14, 10), 0xffd0e6, 0, 1.3, 0.55);
+        part(g, geoSph(0.85, 16, 12), 0xff9dce, 0, 2.95, 0.35);
+        part(g, geoSph(0.18, 12, 10), 0xffffff, -0.34, 3.05, 1.02);
+        part(g, geoSph(0.18, 12, 10), 0xffffff, 0.34, 3.05, 1.02);
+        part(g, geoSph(0.1, 10, 8), 0x2a1020, -0.34, 3.05, 1.16);
+        part(g, geoSph(0.1, 10, 8), 0x2a1020, 0.34, 3.05, 1.16);
+        part(g, geoSph(0.12, 10, 8), 0xff5a9c, -0.62, 2.82, 0.9);
+        part(g, geoSph(0.12, 10, 8), 0xff5a9c, 0.62, 2.82, 0.9);
+        part(g, geoCone(0.13, 0.5, 8), 0xffee8a, -0.5, 3.6, 0.15);
+        part(g, geoCone(0.13, 0.5, 8), 0xffee8a, 0.5, 3.6, 0.15);
+        part(g, geoCone(0.55, 0.45, 8), 0xffd24a, 0, 3.85, 0.3, 1, 1, 1, 0xffb000);
+        for (var ci = 0; ci < 5; ci++) { var ca = ci / 5 * Math.PI * 2; part(g, geoSph(0.09, 8, 6), 0xff5a8a, Math.cos(ca) * 0.4, 4.05, 0.3 + Math.sin(ca) * 0.4); }
+        part(g, geoSph(0.7, 10, 8), 0xffb0d8, -1.25, 2.0, -0.4, 0.35, 1.3, 0.8).rotation.z = 0.5;
+        part(g, geoSph(0.7, 10, 8), 0xffb0d8, 1.25, 2.0, -0.4, 0.35, 1.3, 0.8).rotation.z = -0.5;
+        part(g, geoCone(0.3, 1.3, 8), 0xff7fbf, 0, 1.2, -1.5).rotation.x = -1.1;
+        part(g, geoSph(0.16, 8, 6), 0xffd24a, 0, 1.9, -1.9);
+        part(g, geoSph(0.32, 10, 8), 0xff9dce, -0.55, 0.45, 0.35);
+        part(g, geoSph(0.32, 10, 8), 0xff9dce, 0.55, 0.45, 0.35);
+        break;
+    }
+    return g;
+  }
+
+  // ---------------- 场景初始化 ----------------
+  function initScene() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(72, 1, 0.08, 240);
+    camera.rotation.order = 'YXZ';
+    hemi = new THREE.HemisphereLight(0xffffff, 0x404060, 0.75); scene.add(hemi);
+    amb = new THREE.AmbientLight(0xffffff, 0.25); scene.add(amb);
+    sun = new THREE.DirectionalLight(0xffffff, 0.95);
+    sun.position.set(30, 48, 20); sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -34; sun.shadow.camera.right = 34;
+    sun.shadow.camera.top = 34; sun.shadow.camera.bottom = -34;
+    sun.shadow.camera.near = 1; sun.shadow.camera.far = 130;
+    sun.shadow.bias = -0.0015;
+    scene.add(sun); scene.add(sun.target);
+    renderer = C.renderer;
+    onResize3D();
+    if (!C._craftResizeBound) { C.onResize3D(onResize3D); C._craftResizeBound = true; }
+  }
+  function onResize3D() {
+    if (!camera) return;
+    var w = global.innerWidth || 960, h = global.innerHeight || 540;
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  function applyDimLook(dkey) {
+    var D = DIMS[dkey];
+    scene.background = new THREE.Color(D.sky);
+    scene.fog = new THREE.Fog(D.fog, R() * 0.55, R() * q().far * 1.9);
+    sun.color.setHex(D.sun); hemi.color.setHex(D.sky); hemi.groundColor.setHex(D.ambient);
+    sun.intensity = dkey === 'sieve' ? 1.05 : 0.9;
+  }
+
+  // ---------------- 网格重建（InstancedMesh，面剔除） ----------------
+  var tmpMat = null;
+  function rebuildMeshes() {
+    if (!scene) return;
+    for (var i = 0; i < blockMeshes.length; i++) { scene.remove(blockMeshes[i]); blockMeshes[i].dispose && blockMeshes[i].dispose(); }
+    blockMeshes = [];
+    if (portalMeshes.length) { for (var pm = 0; pm < portalMeshes.length; pm++) scene.remove(portalMeshes[pm]); portalMeshes = []; }
+    var cx = Math.floor(cam.x), cz = Math.floor(cam.z), rr = R();
+    var groups = {}, waterCells = [];
+    var cube = geoBox(1, 1, 1);
+    if (!tmpMat) tmpMat = new THREE.Matrix4();
+    for (var x = Math.max(0, cx - rr); x <= Math.min(SX - 1, cx + rr); x++)
+      for (var z = Math.max(0, cz - rr); z <= Math.min(SZ - 1, cz + rr); z++)
+        for (var y = 0; y < MAXY; y++) {
+          var v = world[idx(x, y, z)];
+          if (v === B.AIR) continue;
+          if (v === B.WATER || v === B.LAVA) { waterCells.push([x, y, z, v]); continue; }
+          if (v === B.PORTAL || v === B.ENDPORTAL) continue;
+          if (solid(getB(x + 1, y, z)) && solid(getB(x - 1, y, z)) && solid(getB(x, y + 1, z)) &&
+              solid(getB(x, y - 1, z)) && solid(getB(x, y, z + 1)) && solid(getB(x, y, z - 1))) continue;
+          (groups[v] || (groups[v] = [])).push([x, y, z]);
+        }
+    for (var type in groups) {
+      var cells = groups[type], im = new THREE.InstancedMesh(cube, blockMat(+type), cells.length);
+      im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+      for (var j = 0; j < cells.length; j++) {
+        tmpMat.makeTranslation(cells[j][0] + 0.5, cells[j][1] + 0.5, cells[j][2] + 0.5);
+        im.setMatrixAt(j, tmpMat);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      scene.add(im); blockMeshes.push(im);
+    }
+    if (waterCells.length) {
+      var wm = new THREE.InstancedMesh(cube, blockMat(B.WATER, true), waterCells.length);
+      wm.receiveShadow = true; wm.castShadow = false; wm.frustumCulled = false;
+      for (var wi = 0; wi < waterCells.length; wi++) {
+        tmpMat.makeTranslation(waterCells[wi][0] + 0.5, waterCells[wi][1] + 0.42, waterCells[wi][2] + 0.5);
+        wm.setMatrixAt(wi, tmpMat);
+      }
+      wm.instanceMatrix.needsUpdate = true;
+      scene.add(wm); blockMeshes.push(wm);
+    }
+    var P = portals[dim];
+    if (P) {
+      var pm = new THREE.Mesh(geoBox(3, 3, 0.12), blockMat(DIMS[dim].portal, true));
+      pm.position.set(P.x, P.y + 2, P.z + 0.05); pm.material.opacity = 0.8;
+      scene.add(pm); portalMeshes.push(pm);
+    }
+    lastCellX = cx; lastCellZ = cz; lastR = rr; meshDirty = false;
+  }
+
+  // ---------------- 生物 ----------------
   function spawnMobs(dkey) {
+    for (var i = 0; i < mobs.length; i++) if (mobs[i].g) scene.remove(mobs[i].g);
     mobs = [];
-    var list = DIMMOBS[dkey].filter(function (t) { return !CT[t].boss; }); // 普通生物，排除BOSS
-    var seed = DIMORDER.indexOf(dkey) * 5;
-    var count = dkey === 'sieve' ? 14 : 11;
-    function addMob(type, x, z) {
-      var t = CT[type], y = surfaceY(Math.floor(x), Math.floor(z), DIMORDER.indexOf(dkey) * 3 + 1) + 1;
-      mobs.push({ type: type, x: x, y: y, z: z, hp: t.hp, maxhp: t.hp,
-        yaw: rnd(0, 6.28), t: rnd(0, 6.28), fire: rnd(30, 90), flash: 0, dead: false });
-    }
-    for (var i = 0; i < count; i++) {
-      var type = list[i % list.length];
+    var list = DIMMOBS[dkey], seed = DIMORDER.indexOf(dkey) * 5;
+    var count = dkey === 'sieve' ? 13 : 11;
+    for (var i2 = 0; i2 < count; i2++) {
+      var type = list[i2 % list.length];
       var x, z, tries = 0;
-      do { x = 3 + Math.floor(hash(i * 3 + seed, i * 7, seed) * (SX - 6)) + .5;
-           z = 3 + Math.floor(hash(i * 5, i * 11 + seed, seed) * (SZ - 6)) + .5; tries++; }
-      while (tries < 12 && Math.abs(x - cam.x) < 5 && Math.abs(z - cam.z) < 5);
-      addMob(type, x, z);
+      do {
+        x = 4 + Math.floor(hash(i2 * 3 + seed) * (SX - 8));
+        z = 4 + Math.floor(hash(i2 * 5 + seed * 2) * (SZ - 8)); tries++;
+      } while (tries < 10 && Math.abs(x - cam.x) < 7 && Math.abs(z - cam.z) < 7);
+      var sy = surfaceY(x, z, seed) + 1;
+      addMob(type, x + 0.5, sy, z + 0.5);
     }
-    // 筛界：只放 1 只筛龙 BOSS，放在远离出生点的角落（世界另一头），等待玩家挑战
-    if (dkey === 'sieve') addMob('shailong', SX - 6.5, SZ - 6.5);
+    if (dkey === 'sieve') addMob('shailong', SX - 7.5, surfaceY(SX - 8, SZ - 8, seed) + 2.2, SZ - 7.5);
   }
-
-  function switchDim(dkey) {
-    dim = dkey;
-    if (!worlds[dkey]) genWorld(dkey);
-    world = worlds[dkey];
-    var P = portals[dkey][0];
-    cam.x = P.x + .5; cam.z = P.z + 5.5;
-    cam.y = (P.spawnY || 4) + 1.6;
-    cam.yaw = 0; cam.pitch = -0.05; // 背对传送门，面向开阔世界
-    vel.y = 0;
-    spawnMobs(dkey);
-    drops = []; ebullets = []; particles = [];
-    showCraft = false;
-    toast('进入 ' + DIMS[dkey].name + (dkey === 'sieve' ? ' · 找到并击败筛龙！' : ''));
-    C.sfx(dkey === 'sieve' ? 660 : 440, .3, 'sine', .07, 220);
+  function addMob(type, x, y, z) {
+    var t = CT[type], g = buildMob(type);
+    g.position.set(x, y, z); scene.add(g);
+    mobs.push({ type: type, x: x, y: y, baseY: y, hp: t.hp, maxhp: t.hp, g: g,
+      yaw: rnd(0, 6.28), t: rnd(0, 6.28), fire: rnd(40, 100), dead: false, flash: 0 });
   }
-
-  // ---------- 投影 ----------
-  var focal = VW * 0.92, NEAR = 0.12;
-  var fwd = { x: 0, y: 0, z: 1 };
-  function updateBasis() {
-    var sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw), sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch);
-    fwd.x = sy * cp; fwd.y = sp; fwd.z = cy * cp;
-  }
-  var rx = { x: 1, y: 0, z: 0 }, up = { x: 0, y: 1, z: 0 };
-  function updateRightUp() {
-    var sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw), sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch);
-    rx.x = cy; rx.y = 0; rx.z = -sy;
-    up.x = -sp * sy; up.y = cp; up.z = -sp * cy;
-  }
-  function toCam(wx, wy, wz, out) {
-    var dx = wx - cam.x, dy = wy - cam.y, dz = wz - cam.z;
-    out.x = dx * rx.x + dy * rx.y + dz * rx.z;
-    out.y = dx * up.x + dy * up.y + dz * up.z;
-    out.z = dx * fwd.x + dy * fwd.y + dz * fwd.z;
-    return out;
-  }
-  var _p = { x: 0, y: 0, z: 0 };
-  function project(cx, cy, cz) {
-    return { x: VW / 2 + cx / cz * focal, y: VH / 2 - cy / cz * focal, z: cz };
-  }
-
-  // 面定义：顶点(相对方块原点) + 法线 + 邻接偏移 + 明暗
-  var FACES = [
-    { v: [[0,1,0],[0,1,1],[1,1,1],[1,1,0]], n: [0,1,0],  nb: [0,1,0],  sh: 1.00 }, // top
-    { v: [[0,0,1],[0,0,0],[1,0,0],[1,0,1]], n: [0,-1,0], nb: [0,-1,0], sh: 0.45 }, // bottom
-    { v: [[1,0,0],[1,1,0],[0,1,0],[0,0,0]], n: [0,0,-1], nb: [0,0,-1], sh: 0.78 }, // north
-    { v: [[0,0,1],[0,1,1],[1,1,1],[1,0,1]], n: [0,0,1],  nb: [0,0,1],  sh: 0.82 }, // south
-    { v: [[0,0,0],[0,1,0],[0,1,1],[0,0,1]], n: [-1,0,0], nb: [-1,0,0], sh: 0.66 }, // west
-    { v: [[1,0,1],[1,1,1],[1,1,0],[1,0,0]], n: [1,0,0],  nb: [1,0,0],  sh: 0.60 }  // east
-  ];
-
-  function shade(hex, mul, dist) {
-    var r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
-    var f = mul;
-    r = Math.min(255, r * f) | 0; g = Math.min(255, g * f) | 0; b = Math.min(255, b * f) | 0;
-    // 雾：远处向维度雾色靠拢（画质=流畅时关闭）
-    var fog = preset().fog ? Math.max(0, Math.min(.85, (dist - R * .5) / (R * .7))) : 0;
-    if (fog > 0) {
-      var fg = DIMS[dim].fog;
-      var fr = parseInt(fg.slice(1, 3), 16), fgg = parseInt(fg.slice(3, 5), 16), fb = parseInt(fg.slice(5, 7), 16);
-      r = r * (1 - fog) + fr * fog; g = g * (1 - fog) + fgg * fog; b = b * (1 - fog) + fb * fog;
-    }
-    return 'rgb(' + r + ',' + g + ',' + b + ')';
-  }
-
-  function renderWorld(ctx) {
-    // 天空
-    var sky = DIMS[dim].sky;
-    var g = ctx.createLinearGradient(0, 0, 0, VH);
-    g.addColorStop(0, sky[0]); g.addColorStop(1, sky[1]);
-    ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
-    // 太阳/月亮
-    ctx.save();
-    ctx.globalAlpha = .85;
-    ctx.fillStyle = DIMS[dim].name === '末地' ? '#e8dcff' : '#fff4c8';
-    var sunx = VW * .72, suny = VH * .2;
-    if (preset().sunGlow) { ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 30; }
-    ctx.beginPath(); ctx.arc(sunx, suny, 26, 0, 6.283); ctx.fill();
-    ctx.restore();
-
-    updateRightUp();
-    var cx = Math.floor(cam.x), cz = Math.floor(cam.z), cy = Math.floor(cam.y);
-    var faces = [];
-    var camx = cam.x, camy = cam.y, camz = cam.z;
-    for (var x = cx - R; x <= cx + R; x++) {
-      if (x < 0 || x >= SX) continue;
-      for (var z = cz - R; z <= cz + R; z++) {
-        if (z < 0 || z >= SZ) continue;
-        var ddx = x + .5 - camx, ddz = z + .5 - camz;
-        if (ddx * ddx + ddz * ddz > (R + 1) * (R + 1)) continue;
-        for (var y = 0; y < SY; y++) {
-          var id = world[idx(x, y, z)];
-          if (id === B.AIR) continue;
-          var cols = BC[id] || BC[B.STONE];
-          for (var fi = 0; fi < 6; fi++) {
-            var F = FACES[fi];
-            // 邻接面剔除
-            var nb = getB(x + F.nb[0], y + F.nb[1], z + F.nb[2]);
-            if (solid(nb)) continue;
-            // 背面剔除：面中心指向相机
-            var fcx = x + .5 + F.n[0] * .5, fcy = y + .5 + F.n[1] * .5, fcz = z + .5 + F.n[2] * .5;
-            var vx = camx - fcx, vy = camy - fcy, vz = camz - fcz;
-            if (F.n[0] * vx + F.n[1] * vy + F.n[2] * vz <= 0) continue;
-            // 投影4顶点
-            var pts = [], minz = 1e9, ok = true;
-            for (var vi = 0; vi < 4; vi++) {
-              var vv = F.v[vi];
-              toCam(x + vv[0], y + vv[1], z + vv[2], _p);
-              if (_p.z < NEAR) { ok = false; break; }
-              if (_p.z < minz) minz = _p.z;
-              pts.push(project(_p.x, _p.y, _p.z));
-            }
-            if (!ok) continue;
-            // 屏幕外接剔除
-            var mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9;
-            for (var k = 0; k < 4; k++) { var q = pts[k]; if (q.x < mnx) mnx = q.x; if (q.x > mxx) mxx = q.x; if (q.y < mny) mny = q.y; if (q.y > mxy) mxy = q.y; }
-            if (mxx < 0 || mnx > VW || mxy < 0 || mny > VH) continue;
-            var depth = minz;
-            var colIdx = fi === 0 ? 0 : (fi === 3 || fi === 2 ? 1 : 2);
-            faces.push({ p: pts, d: depth, c: shade(cols[colIdx], F.sh, depth), id: id, bx: x, by: y, bz: z });
-          }
-        }
-      }
-    }
-    faces.sort(function (a, b) { return b.d - a.d; });
-    for (var i = 0; i < faces.length; i++) {
-      var fc = faces[i], p = fc.p;
-      ctx.fillStyle = fc.c;
-      ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y);
-      for (var j = 1; j < 4; j++) ctx.lineTo(p[j].x, p[j].y);
-      ctx.closePath(); ctx.fill();
-      // 像素描边（画质可调）
-      if (preset().stroke) {
-        ctx.strokeStyle = 'rgba(0,0,0,0.10)'; ctx.lineWidth = 1; ctx.stroke();
-      }
-      if (luminous(fc.id)) { ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fill(); }
-    }
-  }
-
-  // ---------- 射线拾取（步进 DDA） ----------
-  function raycast(maxDist) {
-    var step = .08, d = 0;
-    var px = cam.x, py = cam.y, pz = cam.z;
-    var lastAir = null, hit = null;
-    for (d = 0; d < maxDist; d += step) {
-      var x = Math.floor(px + fwd.x * d), y = Math.floor(py + fwd.y * d), z = Math.floor(pz + fwd.z * d);
-      if (!inWorld(x, y, z)) break;
-      var id = world[idx(x, y, z)];
-      if (id === B.AIR || id === B.WATER || id === B.LAVA) { lastAir = { x: x, y: y, z: z }; }
-      else { hit = { x: x, y: y, z: z, id: id, d: d }; break; }
-    }
-    return { hit: hit, place: lastAir };
-  }
-
-  function hasRune(id) { return runes.indexOf(id) >= 0; }
-  function digRadius() { return hasRune('mine') ? 1 : 0; }
-  function mineSpeed() { return hasRune('mine') ? .45 : (hasRune('flame') ? .8 : 1); }
-
-  function doDig() {
-    var rc = raycast(5.5);
-    if (!rc.hit) return;
-    var rr = digRadius();
-    var mined = 0;
-    for (var dx = -rr; dx <= rr; dx++) for (var dy = -rr; dy <= rr; dy++) for (var dz = -rr; dz <= rr; dz++) {
-      if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > rr + 1) continue;
-      var x = rc.hit.x + dx, y = rc.hit.y + dy, z = rc.hit.z + dz;
-      var id = getB(x, y, z);
-      if (id === B.AIR || id === B.BEDROCK || id === B.PORTAL) continue;
-      setB(x, y, z, B.AIR);
-      inv[id] = (inv[id] || 0) + 1;
-      spawnParticles(x + .5, y + .5, z + .5, (BC[id] || BC[B.STONE])[0], 8);
-      mined++;
-    }
-    if (mined) { digAnim = 1; C.sfx(220, .08, 'square', .04, -60); }
-  }
-  function doPlace() {
-    var rc = raycast(5.5);
-    if (!rc.place) return;
-    var id = sel;
-    if (!inv[id] || inv[id] <= 0) { toast('没有 ' + blockName(id) + ' 了'); return; }
-    // 不能放在玩家身体里
-    var p = rc.place;
-    if (Math.abs(p.x + .5 - cam.x) < .8 && Math.abs(p.z + .5 - cam.z) < .8 && (p.y === Math.floor(cam.y) || p.y === Math.floor(cam.y) - 1)) return;
-    setB(p.x, p.y, p.z, id);
-    inv[id]--; placeAnim = 1;
-    C.sfx(340, .06, 'triangle', .04, 40);
-  }
-
-  function blockName(id) {
-    var names = {}; names[B.GRASS]='草方块'; names[B.DIRT]='泥土'; names[B.STONE]='石头'; names[B.ORE]='金矿';
-    names[B.COAL]='煤矿'; names[B.WOOD]='木头'; names[B.LEAVES]='树叶'; names[B.CANDY]='糖块';
-    names[B.PASTEL]='棉花糖'; names[B.RAINBOW]='彩虹矿'; names[B.NETHER]='地狱岩'; names[B.QUARTZ]='石英';
-    names[B.GLOW]='萤石'; names[B.ENDSTONE]='末地石'; names[B.OBSIDIAN]='黑曜石'; names[B.SIEVEORE]='筛晶';
-    return names[id] || '方块';
-  }
-
-  function attack() {
-    if (atkCd > 0) return;
-    atkCd = 22;
-    var dmg = 1 + (hasRune('flame') ? 2 : 0);
-    // 找视线前方最近的生物（屏幕靠近中心 + 距离近）
-    var best = null, bestScore = 1e9;
-    for (var i = 0; i < mobs.length; i++) {
-      var m = mobs[i]; if (m.dead) continue;
-      var dx = m.x - cam.x, dy = m.y + .8 - cam.y, dz = m.z - cam.z;
-      var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (dist > 6) continue;
-      var dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / (dist || 1);
-      if (dot < .82) continue;
-      var score = dist - dot * 4;
-      if (score < bestScore) { bestScore = score; best = m; }
-    }
-    digAnim = 1;
-    if (best) {
-      best.hp -= dmg; best.flash = 8;
-      var kb = .6; best.x += fwd.x * kb; best.z += fwd.z * kb;
-      spawnParticles(best.x, best.y + .8, best.z, CT[best.type].col, 6);
-      C.sfx(300, .07, 'square', .05, -80);
-      if (best.hp <= 0) killMob(best);
-    } else { C.sfx(180, .05, 'square', .03); }
-  }
-  function killMob(m) {
-    m.dead = true;
-    var t = CT[m.type];
-    inv[t.drop] = (inv[t.drop] || 0) + (t.boss ? 6 : 1);
-    spawnParticles(m.x, m.y + .8, m.z, t.col, t.boss ? 40 : 12);
-    if (t.boss) {
-      won = true;
-      C.save.set('prog_craft', '10');
-      C.save.set('craft_win', '1');
-      toast('★ 击败筛龙 · 筛界恢复和平 ★');
-      C.sfx(880, .5, 'sine', .09, 440);
-    } else { toast('击败 ' + t.name + ' · 获得 ' + blockName(t.drop)); C.sfx(520, .12, 'triangle', .05, 200); }
-  }
-
-  function spawnParticles(x, y, z, col, n) {
-    for (var i = 0; i < n; i++) particles.push({ x: x, y: y, z: z,
-      vx: rnd(-.06, .06), vy: rnd(.02, .12), vz: rnd(-.06, .06), life: rnd(20, 45), col: col });
-  }
-
-  // ---------- 玩家移动与碰撞 ----------
-  function collides(x, y, z) {
-    var r = .3;
-    for (var bx = Math.floor(x - r); bx <= Math.floor(x + r); bx++)
-      for (var bz = Math.floor(z - r); bz <= Math.floor(z + r); bz++)
-        for (var by = Math.floor(y); by <= Math.floor(y + 1.6); by++)
-          if (solid(getB(bx, by, bz))) return true;
-    return false;
-  }
-  // ---------- 生物更新 ----------
   function updateMobs(dt) {
-    var guard = hasRune('guard') ? .5 : 1;
     for (var i = 0; i < mobs.length; i++) {
       var m = mobs[i]; if (m.dead) continue;
-      var t = CT[m.type];
-      m.t += .03; if (m.flash > 0) m.flash--;
-      var dx = cam.x - m.x, dz = cam.z - m.z;
-      var dist = Math.sqrt(dx * dx + dz * dz);
-      if (t.hostile && dist < 13 && dist > .01) {
-        // 追击
-        m.yaw = Math.atan2(cam.x - m.x, cam.z - m.z);
-        if (!t.fly) {
-          m.x += Math.sin(m.yaw) * t.spd * .02;
-          m.z += Math.cos(m.yaw) * t.spd * .02;
-          m.y = surfaceY(Math.floor(m.x), Math.floor(m.z), DIMORDER.indexOf(dim) * 3 + 1) + 1;
-        } else {
-          m.x += Math.sin(m.yaw) * t.spd * .01;
-          m.z += Math.cos(m.yaw) * t.spd * .01;
-          m.y += Math.sin(frame * .02 + m.t) * .01;
-        }
-        // 接触伤害
-        if (dist < 1.1 && hurtCd <= 0) {
-          var dmg = Math.max(1, Math.round(t.dmg * (hasRune('guard') ? .5 : 1)));
-          hp -= dmg; hurtCd = 40; shake = 8;
-          toast('受到 ' + t.name + ' 攻击 -' + dmg + '❤');
-          C.sfx(140, .12, 'sawtooth', .05, -40);
-        }
-        // 远程
-        if (t.ranged && --m.fire <= 0) {
-          m.fire = t.boss ? 55 : 120;
-          ebullets.push({ x: m.x, y: m.y + .6, z: m.z,
-            vx: (cam.x - m.x) / dist * .07, vy: (cam.y - m.y - .4) / dist * .07, vz: (cam.z - m.z) / dist * .07,
-            col: t.boss ? '#ff9ecb' : '#ffd166', life: 160 });
+      var t = CT[m.type]; m.t += 0.03;
+      var dx = cam.x - m.x, dz = cam.z - m.z, dist = Math.sqrt(dx * dx + dz * dz);
+      if (t.hostile) {
+        var aggro = t.boss ? 60 : (t.ranged ? 20 : 15);
+        if (dist < aggro && !won) {
+          var dxn = dx / (dist || 1), dzn = dz / (dist || 1);
+          var spd = t.spd * (t.boss ? 0.55 : 1) * dt;
+          if (dist > (t.ranged ? 5 : 1.4)) {
+            var nx = m.x + dxn * spd, nz = m.z + dzn * spd;
+            if (!collidesMob(nx, m.y, m.z)) m.x = nx;
+            if (!collidesMob(m.x, m.y, nz)) m.z = nz;
+          }
+          m.yaw = Math.atan2(dxn, dzn);
+          if (t.ranged && dist < 22 && m.fire <= 0) { fireBullet(m); m.fire = t.boss ? 45 : 90; }
+          m.fire--;
+          if (dist < 1.5 && atkCd <= 0 && hurtCd <= 0) { hurt(hasRune('guard') ? Math.ceil(t.dmg / 2) : t.dmg); hurtCd = 45; }
         }
       } else {
-        m.yaw += Math.sin(frame * .01 + m.t) * .01;
-        if (!t.fly) m.y = surfaceY(Math.floor(m.x), Math.floor(m.z), DIMORDER.indexOf(dim) * 3 + 1) + 1;
+        m.yaw += 0.004;
+        if (m.t % 0.1 < 0.03) m.x += (hash(m.t * 7 + i) - 0.5) * 0.02;
       }
-      // 边界
-      m.x = Math.max(1, Math.min(SX - 2, m.x)); m.z = Math.max(1, Math.min(SZ - 2, m.z));
-    }
-    // 弹丸
-    for (var i = ebullets.length - 1; i >= 0; i--) {
-      var b = ebullets[i]; b.x += b.vx; b.y += b.vy; b.z += b.vz; b.life--;
-      var ddx = b.x - cam.x, ddy = b.y - cam.y, ddz = b.z - cam.z;
-      if (ddx * ddx + ddy * ddy + ddz * ddz < .8 && hurtCd <= 0) {
-        hp -= (hasRune('guard') ? 1 : 2); hurtCd = 35; shake = 6; toast('被远程攻击命中！');
-        ebullets.splice(i, 1); continue;
+      if (t.fly) m.y = m.baseY + Math.sin(m.t * 1.4) * 0.35;
+      else {
+        var gy = surfaceY(m.x, m.z, DIMORDER.indexOf(dim) * 7 + 3) + 1;
+        m.y = m.y > gy ? Math.max(gy, m.y - 0.12) : gy; m.baseY = m.y;
       }
-      if (b.life <= 0 || !inWorld(Math.floor(b.x), Math.floor(b.y), Math.floor(b.z))) ebullets.splice(i, 1);
+      m.g.position.set(m.x, m.y + Math.sin(m.t * 2) * 0.03, m.z);
+      m.g.rotation.y = m.yaw;
+      if (m.flash > 0) { m.flash--; m.g.scale.setScalar(1 + m.flash * 0.02); if (m.flash <= 0) m.g.scale.setScalar(1); }
     }
-  }
-
-  function update(dt) {
-    frame++;
-    // 把多点触控记录的 UI 点击注入 core pointer，使 draw 里的 C.hit 能命中（每帧只注入一次）
-    if (pendingTap) {
-      C.input.pointer.x = pendingTap.x; C.input.pointer.y = pendingTap.y;
-      C.input.pointer.pressed = true;
-      pendingTap = null;
-    }
-    if (state !== 'play') return;
-    if (atkCd > 0) atkCd--; if (hurtCd > 0) hurtCd--;
-    if (digAnim > 0) digAnim -= .08; if (placeAnim > 0) placeAnim -= .08;
-    if (messageT > 0) messageT--;
-    if (shake > 0) shake -= .6;
-
-    updateBasis();
-    // ---- 视角：键盘 + 多点拖动 ----
-    if (C.keyDown('arrowleft')) cam.yaw -= .045;
-    if (C.keyDown('arrowright')) cam.yaw += .045;
-    if (C.keyDown('arrowup')) cam.pitch = Math.max(-1.2, cam.pitch - .04);
-    if (C.keyDown('arrowdown')) cam.pitch = Math.min(1.2, cam.pitch + .04);
-    // 触摸拖动视角：来自独立追踪的 look 触点，与摇杆互不干扰
-    if (look.dx || look.dy) {
-      cam.yaw += look.dx * .006;
-      cam.pitch = Math.max(-1.2, Math.min(1.2, cam.pitch - look.dy * .005));
-      look.dx = 0; look.dy = 0;
-    }
-
-    // ---- 移动输入 ----
-    var mx = 0, mz = 0;
-    if (C.keyDown('w')) mz += 1;
-    if (C.keyDown('s')) mz -= 1;
-    if (C.keyDown('a')) mx -= 1;
-    if (C.keyDown('d')) mx += 1;
-    // 摇杆
-    if (joy.active) { mx += joy.dx; mz += -joy.dy; }
-    var len = Math.sqrt(mx * mx + mz * mz);
-    if (len > 1) { mx /= len; mz /= len; }
-    var spd = (hasRune('swift') ? .13 : .09);
-    // 相对 yaw 的前进/右移
-    var sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
-    var vx2 = (mx * cy + mz * sy) * spd;
-    var vz2 = (-mx * sy + mz * cy) * spd;
-    walk += len * spd;
-    // 分轴碰撞
-    if (!collides(cam.x + vx2, cam.y, cam.z)) cam.x += vx2;
-    if (!collides(cam.x, cam.y, cam.z + vz2)) cam.z += vz2;
-    cam.x = Math.max(1.4, Math.min(SX - 1.4, cam.x));
-    cam.z = Math.max(1.4, Math.min(SZ - 1.4, cam.z));
-
-    // ---- 重力与跳跃 ----
-    var groundY = 0;
-    for (var g = SY - 1; g >= 0; g--) { if (solid(getB(Math.floor(cam.x), g, Math.floor(cam.z)))) { groundY = g + 1; break; } }
-    var feet = cam.y - 1.6;
-    if (C.keyPress(' ') && feet <= groundY + .05) vel.y = .22;
-    if (C.hit(VW - 96, VH - 92, 84, 72, true)) vel.y = .22; // 跳跃按钮
-    vel.y -= .012;
-    feet += vel.y;
-    if (feet <= groundY) { feet = groundY; vel.y = 0; }
-    cam.y = feet + 1.6;
-
-    // ---- 动作键 ----
-    if (C.keyPress('e') || interactTap) tryPortal();
-    interactTap = false;
-    if (C.keyPress('f') || C.keyPress('j')) attack();
-    if (C.keyPress('q')) doDig();
-    if (C.keyPress('r')) doPlace();
-    if (C.keyPress('c')) { showCraft = !showCraft; }
-    // 数字键选物品
-    for (var n = 1; n <= 9; n++) if (C.keyPress('' + n)) { var ids = Object.keys(inv).map(Number).filter(function (k) { return inv[k] > 0; }); if (ids[n - 1]) sel = ids[n - 1]; }
-
-    updateMobs(dt);
-    for (var i = particles.length - 1; i >= 0; i--) {
-      var p = particles[i]; p.x += p.vx; p.y += p.vy; p.z += p.vz; p.vy -= .004; p.life--;
-      if (p.life <= 0) particles.splice(i, 1);
-    }
-    if (hp <= 0) { hp = maxHp; var PP = portals[dim][0]; cam.x = PP.x + .5; cam.z = PP.z + 5.5; cam.y = (PP.spawnY || 4) + 1.6; cam.yaw = 0; cam.pitch = -.05; vel.y = 0; toast('你被击败了，已在传送门重生'); }
-  }
-  var interactTap = false;
-
-  function tryPortal() {
-    for (var i = 0; i < portals[dim].length; i++) {
-      var p = portals[dim][i];
-      var dx = cam.x - (p.x + .5), dz = cam.z - (p.z + .5);
-      if (dx * dx + dz * dz < 4.5) {
-        var next = DIMS[dim].next;
-        switchDim(next); return;
+    for (var b = ebullets.length - 1; b >= 0; b--) {
+      var eb = ebullets[b];
+      eb.x += eb.vx * dt; eb.y += eb.vy * dt; eb.z += eb.vz * dt; eb.life--;
+      eb.mesh.position.set(eb.x, eb.y, eb.z);
+      if (eb.life <= 0 || dist3(eb.x, eb.y, eb.z, cam.x, cam.y, cam.z) < 0.9) {
+        if (dist3(eb.x, eb.y, eb.z, cam.x, cam.y, cam.z) < 0.9) hurt(1);
+        scene.remove(eb.mesh); ebullets.splice(b, 1);
       }
     }
-    toast('附近没有传送门（去发光石门处按 E）');
+  }
+  function dist3(x1, y1, z1, x2, y2, z2) { var a = x1 - x2, b = y1 - y2, c = z1 - z2; return Math.sqrt(a * a + b * b + c * c); }
+  function collidesMob(x, y, z) { return solid(getB(x, y + 0.2, z)) || solid(getB(x, y + 1, z)); }
+  function fireBullet(m) {
+    var col = m.type === 'shailong' ? 0xff6abf : (m.type === 'ghast' ? 0xff8a5a : 0xc07aff);
+    var mesh = new THREE.Mesh(geoSph(0.14, 10, 8), mat(col, col));
+    mesh.position.set(m.x, m.y + 1, m.z); scene.add(mesh);
+    var dx = cam.x - m.x, dy = cam.y - (m.y + 1), dz = cam.z - m.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    ebullets.push({ mesh: mesh, x: m.x, y: m.y + 1, z: m.z, vx: dx / d * 7, vy: dy / d * 7, vz: dz / d * 7, life: 110 });
+    C.sfx(220, 0.12, 'sawtooth', 0.03, -80);
+  }
+  function hurt(n) {
+    if (hurtCd > 0) return;
+    hp -= n; hurtCd = 40; shake = 8; C.sfx(160, 0.18, 'square', 0.06, -90);
+    if (hp <= 0) { hp = maxHp; var P = spawnPoint(dim); cam.x = P.x; cam.y = P.y; cam.z = P.z; cam.yaw = P.yaw; vel.y = 0; toast('你被击败了，已在传送门重生'); }
   }
 
-  function toast(msg) { message = msg; messageT = 110; }
-  function compassDir(m) {
-    var dx = m.x - cam.x, dz = m.z - cam.z;
-    // 转到相机朝向：右为rx，前为fwd
-    var right = dx * rx.x + dz * rx.z, front = dx * fwd.x + dz * fwd.z;
-    if (Math.abs(front) >= Math.abs(right)) return front >= 0 ? '前' : '后';
-    return right >= 0 ? '右' : '左';
+  // ---------------- 碰撞 / 移动 ----------------
+  function basis() { var sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw); return { fx: -sy, fz: -cy, rx: cy, rz: -sy }; }
+  function collides(x, y, z) {
+    for (var dy = 0; dy <= 1; dy += 0.5)
+      for (var ox = -RAD; ox <= RAD; ox += RAD * 2) for (var oz = -RAD; oz <= RAD; oz += RAD * 2)
+        if (solid(getB(x + ox, y + dy - EYE, z + oz))) return true;
+    return false;
+  }
+  function updatePlayer(dt) {
+    var k = C.input.keys, bs = basis(), mf = 0, ms = 0;
+    if (k['w'] || k['arrowup']) mf += 1;
+    if (k['s'] || k['arrowdown']) mf -= 1;
+    if (k['a']) ms -= 1; if (k['d']) ms += 1;
+    if (joy.active) { mf += -joy.dy; ms += joy.dx; }
+    var len = Math.sqrt(mf * mf + ms * ms); if (len > 1) { mf /= len; ms /= len; }
+    var speed = 4.2 * (hasRune('swift') ? 1.45 : 1);
+    var nx = cam.x + (bs.fx * mf + bs.rx * ms) * speed * dt;
+    var nz = cam.z + (bs.fz * mf + bs.rz * ms) * speed * dt;
+    if (!collides(nx, cam.y, cam.z)) cam.x = nx;
+    if (!collides(cam.x, cam.y, nz)) cam.z = nz;
+    cam.x = clamp(cam.x, 1, SX - 1); cam.z = clamp(cam.z, 1, SZ - 1);
+    var jump = C.keyPress(' ') || pendingJump; pendingJump = false;
+    if (jump && onGround) { vel.y = 6.4; onGround = false; C.sfx(320, 0.08, 'sine', 0.04, 100); }
+    vel.y -= 18 * dt;
+    var ny = cam.y + vel.y * dt;
+    if (collides(cam.x, ny, cam.z)) { if (vel.y < 0) onGround = true; vel.y = 0; }
+    else { cam.y = ny; onGround = false; }
+    if (cam.y < 2) { var P = spawnPoint(dim); cam.x = P.x; cam.y = P.y; cam.z = P.z; vel.y = 0; }
+    if (mf || ms) walk += dt * 9;
   }
 
-  // ---------- 绘制 ----------
-  function draw(ctx) {
-    C.begin();
-    ctx.save();
-    if (shake > 0) ctx.translate(rnd(-shake, shake), rnd(-shake, shake));
-    renderWorld(ctx);
-    // 生物、弹丸、粒子与渲染列表一起按深度排序（简化：画在世界之上，按距离远到近）
-    var ents = [];
-    updateRightUp();
+  // ---------------- 挖掘 / 放置 / 攻击 ----------------
+  function raycast(maxD) {
+    var bs = basis(), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    var dx = bs.fx * cp, dy = sp, dz = bs.fz * cp;
+    for (var d = 0.2; d < maxD; d += 0.08) {
+      var x = Math.floor(cam.x + dx * d), y = Math.floor(cam.y + dy * d), z = Math.floor(cam.z + dz * d);
+      var v = getB(x, y, z);
+      if (v !== B.AIR && v !== B.WATER && v !== B.LAVA && v !== B.PORTAL && v !== B.ENDPORTAL) return { x: x, y: y, z: z, v: v };
+    }
+    return null;
+  }
+  function dig() {
+    if (atkCd > 0) return;
+    atkCd = 8;
+    var hit = raycast(5.2);
+    if (hit) {
+      var rad = hasRune('might') ? 1 : 0;
+      for (var dx = -rad; dx <= rad; dx++) for (var dz = -rad; dz <= rad; dz++) {
+        var v2 = getB(hit.x + dx, hit.y, hit.z + dz);
+        if (v2 !== B.AIR && v2 !== B.BEDROCK && v2 !== B.PORTAL && v2 !== B.ENDPORTAL) {
+          setB(hit.x + dx, hit.y, hit.z + dz, B.AIR);
+          inv[v2] = (inv[v2] || 0) + 1;
+          burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, v2);
+        }
+      }
+      digAnim = 1; C.sfx(180, 0.09, 'triangle', 0.04, -60);
+    }
+    attack();
+  }
+  function place() {
+    if (atkCd > 0) return;
+    atkCd = 10;
+    var hit = raycast(5.2);
+    if (hit && (inv[sel] || 0) > 0) {
+      var nx = hit.x, ny = hit.y, nz = hit.z;
+      var px = cam.x - hit.x - 0.5, pz = cam.z - hit.z - 0.5;
+      if (Math.abs(px) > Math.abs(pz)) nx += px > 0 ? 1 : -1; else nz += pz > 0 ? 1 : -1;
+      if (getB(nx, ny, nz) === B.AIR && !playerAt(nx, ny, nz)) { setB(nx, ny, nz, sel); inv[sel]--; placeAnim = 1; C.sfx(300, 0.08, 'sine', 0.05, 60); }
+    }
+  }
+  function playerAt(x, y, z) { return Math.abs(cam.x - (x + 0.5)) < 0.9 && Math.abs(cam.z - (z + 0.5)) < 0.9 && Math.abs(cam.y - (y + 1)) < 1.8; }
+  function attack() {
+    var bs = basis(), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    var dx = bs.fx * cp, dy = sp, dz = bs.fz * cp;
+    var best = null, bd = 4.5;
     for (var i = 0; i < mobs.length; i++) {
       var m = mobs[i]; if (m.dead) continue;
-      toCam(m.x, m.y + .9, m.z, _p);
-      if (_p.z < NEAR || _p.z > R * preset().mobDist) continue;
-      ents.push({ d: _p.z, kind: 'mob', ref: m, sp: project(_p.x, _p.y, _p.z) });
+      var vx = m.x - cam.x, vy = (m.y + 0.8) - cam.y, vz = m.z - cam.z;
+      var d = Math.sqrt(vx * vx + vy * vy + vz * vz);
+      var dot = (vx * dx + vy * dy + vz * dz) / (d || 1);
+      if (d < bd && dot > 0.82) { bd = d; best = m; }
     }
-    for (var i = 0; i < ebullets.length; i++) {
-      var b = ebullets[i]; toCam(b.x, b.y, b.z, _p);
-      if (_p.z < NEAR) continue;
-      ents.push({ d: _p.z, kind: 'bullet', ref: b, sp: project(_p.x, _p.y, _p.z) });
+    if (best) {
+      var dmg = 1 + (hasRune('flame') ? 2 : 0) + (CT[best.type].boss ? 2 : 0);
+      best.hp -= dmg; best.flash = 6;
+      burst(best.x, best.y + 0.8, best.z, 0xff5a8a);
+      C.sfx(420, 0.08, 'square', 0.05, -120);
+      if (best.hp <= 0) killMob(best);
     }
-    for (var i = 0; i < particles.length; i++) {
-      var p = particles[i]; toCam(p.x, p.y, p.z, _p);
-      if (_p.z < NEAR) continue;
-      ents.push({ d: _p.z, kind: 'particle', ref: p, sp: project(_p.x, _p.y, _p.z) });
-    }
-    ents.sort(function (a, b) { return b.d - a.d; });
-    for (var i = 0; i < ents.length; i++) drawEnt(ctx, ents[i]);
-    ctx.restore();
-
-    drawHand(ctx);
-    drawHUD(ctx);
-    if (showSettings) drawSettingsPanel(ctx);
-    else if (showCraft) drawCraftPanel(ctx);
   }
-
-  function drawEnt(ctx, e) {
-    var sp = e.sp, scale = focal / e.d;
-    if (e.kind === 'mob') {
-      var m = e.ref, t = CT[m.type];
-      var w = t.s * scale * .8, h = t.s * scale * 1.0;
-      if (w < 2) return;
-      var x = sp.x - w / 2, y = sp.y - h / 2;
-      ctx.save();
-      if (m.flash > 0) { m.flash--; ctx.globalAlpha = .6; }
-      // 阴影
-      ctx.fillStyle = 'rgba(0,0,0,.25)';
-      ctx.beginPath(); ctx.ellipse(sp.x, sp.y + h / 2, w * .5, w * .18, 0, 0, 6.283); ctx.fill();
-      // 身体
-      ctx.fillStyle = t.col;
-      ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = Math.max(1, w * .04);
-      C.roundRect(x, y, w, h, Math.min(w, h) * .3, t.col, ctx.strokeStyle, ctx.lineWidth);
-      // 眼睛（卡哇伊生物更大更萌）
-      var er = Math.max(1.5, w * (t.kawaii ? .13 : .09));
-      var ey = y + h * (t.kawaii ? .42 : .34);
-      ctx.fillStyle = '#fff';
-      ctx.beginPath(); ctx.arc(x + w * .33, ey, er, 0, 6.283); ctx.arc(x + w * .67, ey, er, 0, 6.283); ctx.fill();
-      ctx.fillStyle = '#222';
-      ctx.beginPath(); ctx.arc(x + w * .33, ey, er * .5, 0, 6.283); ctx.arc(x + w * .67, ey, er * .5, 0, 6.283); ctx.fill();
-      if (t.kawaii) { // 腮红
-        ctx.fillStyle = 'rgba(255,80,140,.5)';
-        ctx.beginPath(); ctx.arc(x + w * .18, ey + er, er * .7, 0, 6.283); ctx.arc(x + w * .82, ey + er, er * .7, 0, 6.283); ctx.fill();
-      }
-      if (t.boss) { // 皇冠
-        ctx.fillStyle = '#ffd93d';
-        var cw = w * .6, cx = sp.x - cw / 2, cy = y - h * .12;
-        ctx.beginPath(); ctx.moveTo(cx, cy + h * .1); ctx.lineTo(cx, cy); ctx.lineTo(cx + cw * .25, cy + h * .08);
-        ctx.lineTo(cx + cw * .5, cy - h * .05); ctx.lineTo(cx + cw * .75, cy + h * .08); ctx.lineTo(cx + cw, cy);
-        ctx.lineTo(cx + cw, cy + h * .1); ctx.closePath(); ctx.fill();
-      }
-      ctx.restore();
-      // 血条
-      if (m.hp < m.maxhp && w > 14) {
-        ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(x, y - 8, w, 4);
-        ctx.fillStyle = t.boss ? '#ff5fa8' : '#7ee787'; ctx.fillRect(x, y - 8, w * (m.hp / m.maxhp), 4);
-      }
-      // BOSS 名称
-      if (t.boss && w > 30) C.text('筛龙 · BOSS', sp.x, y - 16, Math.min(18, w * .16), '#ffd6eb', 'center', '800');
-    } else if (e.kind === 'bullet') {
-      var b = e.ref, r = Math.max(2, scale * .12);
-      ctx.fillStyle = b.col; ctx.shadowColor = b.col; ctx.shadowBlur = 8;
-      ctx.beginPath(); ctx.arc(sp.x, sp.y, r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
-    } else if (e.kind === 'particle') {
-      var p = e.ref, r2 = Math.max(1, scale * .05);
-      ctx.globalAlpha = Math.min(1, p.life / 30); ctx.fillStyle = p.col;
-      ctx.fillRect(sp.x - r2, sp.y - r2, r2 * 2, r2 * 2); ctx.globalAlpha = 1;
+  function killMob(m) {
+    m.dead = true; scene.remove(m.g);
+    var t = CT[m.type];
+    if (t.boss) { won = true; C.save.set('prog_craft', 10); messageT = 0; C.sfx(660, 0.4, 'triangle', 0.08, 260); }
+    else { toast('击败 ' + t.name); C.save.set('kills_craft', (parseInt(C.save.get('kills_craft', '0'), 10) || 0) + 1); }
+    burst(m.x, m.y + 1, m.z, t.col, 20);
+  }
+  function burst(x, y, z, color, n) {
+    n = Math.round((n || 9) * q().particle);
+    for (var i = 0; i < n; i++) {
+      var mesh = new THREE.Mesh(geoSph(0.09, 6, 5), mat(color, color));
+      mesh.position.set(x, y, z); scene.add(mesh);
+      particles.push({ mesh: mesh, x: x, y: y, z: z, vx: rnd(-3, 3), vy: rnd(1, 5), vz: rnd(-3, 3), life: 30 + Math.random() * 20, max: 50 });
+    }
+  }
+  function updateParticles(dt) {
+    for (var i = particles.length - 1; i >= 0; i--) {
+      var p = particles[i];
+      p.vy -= 9 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.life--;
+      p.mesh.position.set(p.x, p.y, p.z);
+      p.mesh.scale.setScalar(Math.max(0.01, p.life / p.max));
+      if (p.life <= 0 || p.y < 0) { scene.remove(p.mesh); particles.splice(i, 1); }
     }
   }
 
-  function drawHand(ctx) {
-    // 手持方块/手臂（第一人称）
-    var swing = digAnim > 0 ? Math.sin((1 - digAnim) * 12) * 18 : 0;
-    var bx = VW / 2 + 150 - swing, by = VH - 30 + swing * .4;
-    ctx.save(); ctx.translate(bx, by); ctx.rotate(-.25 + swing * .01);
-    var cols = BC[sel] || BC[B.DIRT];
-    ctx.fillStyle = cols[2]; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 3;
-    ctx.fillRect(-46, -46, 92, 92); ctx.strokeRect(-46, -46, 92, 92);
-    ctx.fillStyle = cols[1]; ctx.fillRect(-46, -46, 92, 22);
-    ctx.fillStyle = cols[0]; ctx.fillRect(-46, -46, 92, 14);
-    ctx.restore();
+  // ---------------- 维度切换 ----------------
+  function setDim(dkey, keepPos) {
+    if (!DIMS[dkey]) return;
+    if (!worlds[dkey]) genWorld(dkey);
+    dim = dkey; world = worlds[dkey];
+    applyDimLook(dkey);
+    if (!keepPos) { var P = spawnPoint(dkey); cam.x = P.x; cam.y = P.y; cam.z = P.z; cam.yaw = P.yaw; cam.pitch = -0.04; vel.y = 0; }
+    spawnMobs(dkey);
+    meshDirty = true; lastR = -1;
+    toast('进入 ' + DIMS[dkey].name);
+    C.sfx(340, 0.3, 'sine', 0.06, 240);
+  }
+  function tryPortal() {
+    var P = portals[dim];
+    if (!P) return;
+    if (Math.abs(cam.x - P.x) < 3.5 && Math.abs(cam.z - P.z) < 3.5) setDim(DIMORDER[(DIMORDER.indexOf(dim) + 1) % DIMORDER.length]);
+    else toast('靠近传送门才能穿越');
   }
 
+  // ---------------- 多点触控 ----------------
+  function bindTouch() {
+    var cv = C.canvas;
+    if (!cv || cv._craftTouchBound) return;
+    cv._craftTouchBound = true;
+    function role(clientX, clientY) {
+      var L = C.toLogic(clientX, clientY);
+      if (L.x < 200 && L.y > C.VH - 200) return 'joy';
+      if (showSettings || showCraft) return 'ui';
+      return 'look';
+    }
+    cv.addEventListener('touchstart', function (e) {
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var tt = e.changedTouches[i], r = role(tt.clientX, tt.clientY), L = C.toLogic(tt.clientX, tt.clientY);
+        mTouch[tt.identifier] = { role: r };
+        if (r === 'joy' && !joy.active) { joy.active = true; joy.id = tt.identifier; joy.bx = L.x; joy.by = L.y; }
+        else if (r === 'look' && !look.active) { look.active = true; look.id = tt.identifier; look.lx = L.x; look.ly = L.y; }
+        else if (r === 'ui') pendingTap = { x: L.x, y: L.y };
+      }
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+    cv.addEventListener('touchmove', function (e) {
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var tt = e.changedTouches[i], rec = mTouch[tt.identifier]; if (!rec) continue;
+        var L = C.toLogic(tt.clientX, tt.clientY);
+        if (rec.role === 'joy' && tt.identifier === joy.id) {
+          var ddx = L.x - joy.bx, ddy = L.y - joy.by, len = Math.sqrt(ddx * ddx + ddy * ddy), max = 62;
+          if (len > max) { ddx = ddx / len * max; ddy = ddy / len * max; }
+          joy.dx = ddx / max; joy.dy = ddy / max;
+        } else if (rec.role === 'look' && tt.identifier === look.id) {
+          cam.yaw += (L.x - look.lx) * 0.006;
+          cam.pitch = clamp(cam.pitch - (L.y - look.ly) * 0.005, -1.25, 1.25);
+          look.lx = L.x; look.ly = L.y;
+        }
+      }
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+    function end(e) {
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var tt = e.changedTouches[i];
+        if (tt.identifier === joy.id) { joy.active = false; joy.id = -1; joy.dx = joy.dy = 0; }
+        if (tt.identifier === look.id) { look.active = false; look.id = -1; }
+        delete mTouch[tt.identifier];
+      }
+      if (e.cancelable) e.preventDefault();
+    }
+    cv.addEventListener('touchend', end, { passive: false });
+    cv.addEventListener('touchcancel', end, { passive: false });
+  }
+  function unbindTouch() { joy.active = false; look.active = false; mTouch = {}; pendingTap = null; }
+
+  // ---------------- HUD ----------------
   function drawHUD(ctx) {
-    // 准星
-    ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(VW / 2 - 10, VH / 2); ctx.lineTo(VW / 2 - 3, VH / 2);
-    ctx.moveTo(VW / 2 + 3, VH / 2); ctx.lineTo(VW / 2 + 10, VH / 2);
-    ctx.moveTo(VW / 2, VH / 2 - 10); ctx.lineTo(VW / 2, VH / 2 - 3);
-    ctx.moveTo(VW / 2, VH / 2 + 3); ctx.lineTo(VW / 2, VH / 2 + 10);
-    ctx.stroke();
-
-    // 顶部维度条
     var D = DIMS[dim];
-    C.panel(VW / 2 - 150, 12, 300, 40, 'rgba(8,12,30,.65)', D.sky[0]);
-    C.text(D.name + '  ·  ' + D.en, VW / 2, 32, 18, '#fff', 'center', '800');
-
-    // 右上设置按钮（齿轮）
-    var setX = VW - 132, setY = 14, setW = 118, setH = 36;
-    var setHot = C.hit(setX, setY, setW, setH, true);
-    C.roundRect(setX, setY, setW, setH, 10, setHot ? 'rgba(120,180,255,.4)' : 'rgba(8,12,30,.65)', '#7dd3fc', 1.5);
-    C.text('⚙ 设置 ' + settings.render + '格/' + preset().label + '/' + (settings.fps ? settings.fps + 'F' : '∞'), setX + setW / 2, setY + setH / 2 + 1, 12, '#dbeafe', 'center', '700');
-    if (setHot) { showSettings = !showSettings; showCraft = false; C.sfx(520, .08, 'triangle', .04); }
-
-    // 目标提示
+    C.panel(C.VW / 2 - 160, 12, 320, 40, 'rgba(8,12,30,.62)', 'rgba(140,180,255,.5)');
+    C.text(D.name + '  ·  ' + D.en, C.VW / 2, 32, 17, '#fff', 'center', '800');
+    C.panel(16, 12, 236, 40, 'rgba(8,12,30,.62)', 'rgba(255,120,160,.5)');
+    var hb = ''; for (var i = 0; i < maxHp; i++) hb += i < hp ? '♥' : '♡';
+    C.text(hb, 26, 33, 17, '#ff7fa8', 'left', '800');
+    C.text(hp + '/' + maxHp, 238, 33, 13, '#ffd0e0', 'right', '700');
+    var sb = btn.settings = { x: C.VW - 138, y: 12, w: 122, h: 40 };
+    var hot = C.hit(sb.x, sb.y, sb.w, sb.h, true);
+    C.roundRect(sb.x, sb.y, sb.w, sb.h, 12, hot ? 'rgba(120,180,255,.45)' : 'rgba(8,12,30,.62)', '#8ab4ff', 2);
+    C.text('⚙ 设置', sb.x + sb.w / 2, sb.y + sb.h / 2 + 1, 16, '#dce9ff', 'center', '800');
+    if (hot) { showSettings = !showSettings; C.sfx(480, 0.08, 'triangle', 0.04); }
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(C.VW / 2 - 9, C.VH / 2); ctx.lineTo(C.VW / 2 - 3, C.VH / 2);
+    ctx.moveTo(C.VW / 2 + 3, C.VH / 2); ctx.lineTo(C.VW / 2 + 9, C.VH / 2);
+    ctx.moveTo(C.VW / 2, C.VH / 2 - 9); ctx.lineTo(C.VW / 2, C.VH / 2 - 3);
+    ctx.moveTo(C.VW / 2, C.VH / 2 + 3); ctx.lineTo(C.VW / 2, C.VH / 2 + 9); ctx.stroke();
+    ctx.restore();
     if (dim === 'sieve' && !won) {
-      // BOSS 罗盘：指向筛龙的方向 + 距离
-      var bossM = null, bd = 0;
-      for (var bi = 0; bi < mobs.length; bi++) if (CT[mobs[bi].type].boss && !mobs[bi].dead) {
-        bossM = mobs[bi]; bd = Math.sqrt(Math.pow(bossM.x - cam.x, 2) + Math.pow(bossM.z - cam.z, 2)); break;
+      var boss = null;
+      for (var b = 0; b < mobs.length; b++) if (mobs[b].type === 'shailong' && !mobs[b].dead) { boss = mobs[b]; break; }
+      if (boss) {
+        C.panel(C.VW / 2 - 170, 58, 340, 30, 'rgba(40,8,28,.7)', '#ff7fbf');
+        C.progressBar(C.VW / 2 - 158, 69, 316, 9, boss.hp / boss.maxhp, '#ff5a9c');
+        C.text('筛龙 · 最终BOSS', C.VW / 2, 86, 12, '#ffd0e8', 'center', '700');
       }
-      var comp = bossM ? ('筛龙在 ' + Math.round(bd) + ' 格外 · 往' + compassDir(bossM) + '方向') : '筛龙已被击败';
-      C.text('目标：' + comp, VW / 2, 66, 14, '#ffd6eb', 'center', '700');
-    }
-
-    // 血量
-    C.panel(16, 12, 210, 40, 'rgba(8,12,30,.65)', 'rgba(255,120,120,.5)');
-    var hearts = '❤'.repeat(Math.max(0, Math.min(10, hp)));
-    C.text(hearts, 26, 33, 20, '#ff6b8a', 'left', '700');
-
-    // BOSS 血条
-    var boss = null;
-    for (var i = 0; i < mobs.length; i++) if (CT[mobs[i].type].boss && !mobs[i].dead) { boss = mobs[i]; break; }
-    if (boss) {
-      C.panel(VW / 2 - 200, VH - 96, 400, 18, 'rgba(8,12,30,.7)', '#ff6fb5');
-      C.progressBar(VW / 2 - 194, VH - 90, 388, 6, boss.hp / boss.maxhp, '#ff6fb5');
-      C.text('筛龙', VW / 2, VH - 110, 13, '#ffd6eb', 'center', '800');
-    }
-
-    // 物品栏（底部中央）
-    var ids = Object.keys(inv).map(Number).filter(function (k) { return inv[k] > 0; });
-    if (ids.indexOf(sel) < 0 && ids.length) sel = ids[0];
-    var slotW = 46, gap = 4, total = Math.max(6, Math.min(9, ids.length));
-    var startX = VW / 2 - (total * (slotW + gap) - gap) / 2, yy = VH - 58;
-    for (var k = 0; k < total; k++) {
-      var id = ids[k], x = startX + k * (slotW + gap);
-      var active = id === sel;
-      C.roundRect(x, yy, slotW, slotW, 8, active ? 'rgba(120,180,255,.35)' : 'rgba(8,12,30,.7)', active ? '#7dd3fc' : 'rgba(150,170,210,.5)', active ? 3 : 1.5);
-      var cc = BC[id] || BC[B.STONE];
-      ctx.fillStyle = cc[0]; ctx.fillRect(x + 12, yy + 10, 22, 22);
-      ctx.fillStyle = cc[2]; ctx.fillRect(x + 12, yy + 26, 22, 6);
-      C.text('' + (inv[id]), x + slotW - 5, yy + 11, 11, '#fff', 'right', '800');
-      if (active) C.text(blockName(id), VW / 2, yy - 10, 13, '#dbeafe', 'center', '700');
-      btn['slot' + k] = { x: x, y: yy, w: slotW, h: slotW, id: id };
-    }
-
-    // 右下角按钮：跳/挖/放/攻击/交互/合成
-    var by = VH - 92, bw = 56, bh = 42;
-    drawBtn(ctx, VW - 96, by, bw, bh, '跳跃', '1'); btn.jump = { x: VW - 96, y: by, w: bw, h: bh, act: 'jump' };
-    drawBtn(ctx, VW - 158, by, bw, bh, '挖掘', 'Q'); btn.dig = { x: VW - 158, y: by, w: bw, h: bh, act: 'dig' };
-    drawBtn(ctx, VW - 220, by, bw, bh, '放置', 'R'); btn.place = { x: VW - 220, y: by, w: bw, h: bh, act: 'place' };
-    drawBtn(ctx, VW - 282, by, bw, bh, '攻击', 'F'); btn.atk = { x: VW - 282, y: by, w: bw, h: bh, act: 'atk' };
-    drawBtn(ctx, VW - 344, by, bw, bh, '传送', 'E'); btn.portal = { x: VW - 344, y: by, w: bw, h: bh, act: 'portal' };
-    drawBtn(ctx, VW - 406, by, bw, bh, '合成', 'C'); btn.craft = { x: VW - 406, y: by, w: bw, h: bh, act: 'craft' };
-
-    // 左下虚拟摇杆
-    var jx = 92, jy = VH - 76;
-    ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(jx, jy, 40, 0, 6.283); ctx.stroke();
-    var kx = jx + (joy.active ? joy.dx * 34 : 0), ky = jy + (joy.active ? joy.dy * 34 : 0);
-    ctx.fillStyle = 'rgba(255,255,255,.55)';
-    ctx.beginPath(); ctx.arc(kx, ky, 16, 0, 6.283); ctx.fill();
-
-    // 消息
-    if (messageT > 0 && message) {
-      ctx.globalAlpha = Math.min(1, messageT / 30);
-      C.panel(VW / 2 - 240, VH / 2 + 40, 480, 38, 'rgba(8,12,30,.85)', 'rgba(255,255,255,.25)');
-      C.text(message, VW / 2, VH / 2 + 59, 16, '#fff', 'center', '700');
-      ctx.globalAlpha = 1;
-    }
-
-    // 胜利横幅
+      C.text('罗盘：筛龙在 ' + compassDir(), C.VW / 2, 108, 13, '#ffc8e4', 'center', '700');
+    } else if (!won) C.text('目标：探索四维度 · 挖矿建造 · 击败筛龙通关', C.VW / 2, 66, 13, '#cfe0ff', 'center', '700');
     if (won) {
-      ctx.globalAlpha = .9;
-      C.panel(VW / 2 - 230, 84, 460, 56, 'rgba(60,10,45,.85)', '#ff6fb5');
-      C.text('★ 通关！筛龙已被击败 ★', VW / 2, 104, 24, '#ffd6eb', 'center', '900');
-      C.text('筛界恢复和平 · 自由沙盒继续探索', VW / 2, 128, 13, '#ffb3d9', 'center', '600');
-      ctx.globalAlpha = 1;
+      C.panel(C.VW / 2 - 210, C.VH / 2 - 40, 420, 80, 'rgba(30,8,24,.86)', '#ffd24a', 3);
+      C.text('★ 通关！筛龙已被击败 ★', C.VW / 2, C.VH / 2 - 10, 24, '#ffe57a', 'center', '900');
+      C.text('你已征服四维度 · 可继续自由沙盒建造', C.VW / 2, C.VH / 2 + 20, 14, '#ffd0e8', 'center', '700');
     }
-
-    // HUD 按钮点击处理
-    handleButtons();
-  }
-  function drawBtn(ctx, x, y, w, h, label, key) {
-    var hover = C.inRect(x, y, w, h);
-    C.roundRect(x, y, w, h, 10, hover ? 'rgba(120,180,255,.35)' : 'rgba(8,12,30,.6)', 'rgba(160,190,240,.6)', 1.5);
-    C.text(label, x + w / 2, y + 15, 14, '#fff', 'center', '700');
-    C.text(key, x + w / 2, y + 31, 11, '#9db8e0', 'center', '600');
-  }
-  function handleButtons() {
-    var acts = ['jump', 'dig', 'place', 'atk', 'portal', 'craft'];
-    for (var i = 0; i < acts.length; i++) {
-      var b = btn[acts[i]];
-      if (b && C.hit(b.x, b.y, b.w, b.h, true)) {
-        if (acts[i] === 'jump') vel.y = .22;
-        else if (acts[i] === 'dig') doDig();
-        else if (acts[i] === 'place') doPlace();
-        else if (acts[i] === 'atk') attack();
-        else if (acts[i] === 'portal') tryPortal();
-        else if (acts[i] === 'craft') showCraft = !showCraft;
-      }
+    var n = 10, iw = 46, gap = 5, total = n * iw + (n - 1) * gap, sx = (C.VW - total) / 2, sy = C.VH - 70;
+    for (var s = 0; s < n; s++) {
+      var type = ITEMS[s], x = sx + s * (iw + gap), selected = s === selIdx;
+      C.roundRect(x, sy, iw, iw, 8, selected ? 'rgba(120,180,255,.4)' : 'rgba(8,12,30,.7)', selected ? '#8ab4ff' : 'rgba(140,170,220,.35)', selected ? 3 : 1.5);
+      drawItemIcon(ctx, type, x + iw / 2, sy + iw / 2 - 4);
+      var cnt = inv[type] || 0;
+      if (cnt > 0) C.text(String(cnt), x + iw - 4, sy + iw - 8, 12, '#fff', 'right', '800');
+      if (C.hit(x, sy, iw, iw, true) || C.keyPress(String(s + 1))) { selIdx = s; sel = type; C.sfx(400, 0.05, 'sine', 0.03); }
     }
-    for (var k = 0; k < 9; k++) { var s = btn['slot' + k]; if (s && C.hit(s.x, s.y, s.w, s.h, true)) sel = s.id; }
-  }
-
-  // ---------- 合成/符文面板 ----------
-  function drawCraftPanel(ctx) {
-    ctx.fillStyle = 'rgba(4,8,22,.82)'; ctx.fillRect(0, 0, VW, VH);
-    var px = VW / 2 - 300, py = 70, pw = 600, ph = VH - 140;
-    C.panel(px, py, pw, ph, 'rgba(12,18,42,.96)', '#a855f7');
-    C.text('符文筛炼 · 创新玩法', VW / 2, py + 30, 26, '#e9d5ff', 'center', '900');
-    C.text('挖掘收集资源，把方块筛炼成永久能力符文', VW / 2, py + 56, 14, '#b9a6d8', 'center', '600');
-    for (var i = 0; i < RUNES.length; i++) {
-      var Rn = RUNES[i], ry = py + 84 + i * 62;
-      var owned = hasRune(Rn.id);
-      var enough = (inv[Rn.cost] || 0) >= Rn.n;
-      C.roundRect(px + 30, ry, pw - 60, 52, 12, owned ? 'rgba(80,180,120,.2)' : 'rgba(30,40,70,.7)', owned ? '#7ee787' : (enough ? '#a855f7' : 'rgba(150,150,180,.4)'), 2);
-      C.text(Rn.name, px + 50, ry + 20, 18, owned ? '#a7f3d0' : '#fff', 'left', '800');
-      C.text(Rn.desc, px + 50, ry + 40, 13, '#b9c6e0', 'left', '600');
-      var costTxt = owned ? '已装备 ✓' : (blockName(Rn.cost) + ' ×' + Rn.n + '（拥有 ' + (inv[Rn.cost] || 0) + '）');
-      C.text(costTxt, px + pw - 50, ry + 26, 14, owned ? '#7ee787' : (enough ? '#e9d5ff' : '#ef9a9a'), 'right', '700');
-      btn['rune' + i] = { x: px + 30, y: ry, w: pw - 60, h: 52, rune: Rn };
-      if (!owned && enough && C.hit(px + 30, ry, pw - 60, 52, true)) {
-        inv[Rn.cost] -= Rn.n; runes.push(Rn.id);
-        toast('筛炼成功：' + Rn.name + '！'); C.sfx(720, .25, 'sine', .07, 300);
-      }
+    var by = C.VH - 128;
+    button2(ctx, 20, by, 70, 46, '⛏ 挖', 'dig');
+    button2(ctx, 98, by, 70, 46, '▣ 放', 'place');
+    button2(ctx, 176, by, 70, 46, '⚔ 攻', 'attack');
+    button2(ctx, C.VW - 258, by, 74, 46, '↥ 跳', 'jump');
+    button2(ctx, C.VW - 176, by, 74, 46, '◎ 门', 'portal');
+    button2(ctx, C.VW - 94, by, 74, 46, '∑ 合成', 'craft');
+    var jx = 78, jy = C.VH - 190;
+    ctx.save(); ctx.globalAlpha = joy.active ? 0.9 : 0.45;
+    ctx.strokeStyle = '#8ab4ff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(jx, jy, 46, 0, 6.283); ctx.stroke();
+    ctx.fillStyle = 'rgba(138,180,255,.5)'; ctx.beginPath(); ctx.arc(jx + joy.dx * 34, jy + joy.dy * 34, 18, 0, 6.283); ctx.fill();
+    ctx.restore();
+    if (messageT > 0) {
+      ctx.save(); ctx.globalAlpha = Math.min(1, messageT / 30);
+      C.panel(C.VW / 2 - 190, C.VH - 210, 380, 36, 'rgba(8,12,30,.85)', 'rgba(140,180,255,.5)');
+      C.text(message, C.VW / 2, C.VH - 192, 14, '#eaf2ff', 'center', '700');
+      ctx.restore();
     }
-    if (C.hit(VW / 2 - 80, py + ph - 52, 160, 38, true) || C.keyPress('c') || C.keyPress('escape')) { showCraft = false; return; }
-    C.roundRect(VW / 2 - 80, py + ph - 52, 160, 38, 12, 'rgba(120,180,255,.25)', '#7dd3fc', 2);
-    C.text('关闭', VW / 2, py + ph - 33, 16, '#fff', 'center', '700');
   }
-
-  // ---------- 设置面板 ----------
+  function button2(ctx, x, y, w, h, label, act) {
+    var hot = (C.hit(x, y, w, h, true) && (showSettings || showCraft ? false : true)) || (act === 'dig' ? C.keyPress('q') : false) || (act === 'place' ? C.keyPress('r') : false) || (act === 'attack' ? C.keyPress('f') : false) || (act === 'portal' ? C.keyPress('e') : false) || (act === 'craft' ? C.keyPress('c') : false) || (act === 'jump' ? C.keyPress(' ') : false);
+    C.roundRect(x, y, w, h, 10, hot ? 'rgba(120,180,255,.45)' : 'rgba(8,12,30,.66)', 'rgba(140,180,255,.55)', 1.5);
+    C.text(label, x + w / 2, y + h / 2 + 1, 15, '#e6f0ff', 'center', '800');
+    if (!hot) return;
+    C.sfx(440, 0.05, 'sine', 0.035);
+    if (act === 'dig') dig(); else if (act === 'place') place(); else if (act === 'attack') attack();
+    else if (act === 'jump') pendingJump = true; else if (act === 'portal') tryPortal();
+    else if (act === 'craft') { showCraft = !showCraft; showSettings = false; }
+  }
+  function drawItemIcon(ctx, type, cx, cy) {
+    var pal = { 1: '#5faa42', 2: '#8a6242', 3: '#9098a2', 4: '#7a5533', 5: '#3f8a3a', 9: '#241a35', 17: '#ff9fc8', 18: '#ff7fb4', 20: '#ffe57a' };
+    var col = pal[type] || '#7a8290';
+    ctx.save(); ctx.translate(cx, cy);
+    ctx.fillStyle = col; ctx.fillRect(-13, -13, 26, 26);
+    ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(-13, 0, 26, 13);
+    ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.fillRect(-13, -13, 26, 5);
+    ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1; ctx.strokeRect(-13, -13, 26, 26);
+    ctx.restore();
+  }
+  function compassDir() {
+    var boss = null;
+    for (var b = 0; b < mobs.length; b++) if (mobs[b].type === 'shailong' && !mobs[b].dead) { boss = mobs[b]; break; }
+    if (!boss) return '未知';
+    var dx = boss.x - cam.x, dz = boss.z - cam.z;
+    var ang = Math.atan2(dx, -dz) - cam.yaw;
+    var dirs = ['正前', '右前', '右侧', '右后', '正后', '左后', '左侧', '左前'];
+    var i = Math.round(ang / (Math.PI / 4)) & 7;
+    return dirs[(i + 8) % 8] + ' · ' + Math.round(Math.sqrt(dx * dx + dz * dz)) + '格';
+  }
   function drawSettingsPanel(ctx) {
-    ctx.fillStyle = 'rgba(4,8,22,.82)'; ctx.fillRect(0, 0, VW, VH);
-    var px = VW / 2 - 290, py = 60, pw = 580, ph = VH - 120;
-    C.panel(px, py, pw, ph, 'rgba(12,18,42,.97)', '#7dd3fc');
-    C.text('⚙ 游戏设置', VW / 2, py + 34, 28, '#dbeafe', 'center', '900');
-    C.text('设置会自动保存，下次进入游戏仍生效', VW / 2, py + 60, 13, '#8fa3c8', 'center', '600');
-
+    ctx.save(); ctx.globalAlpha = 0.97;
+    C.panel(C.VW / 2 - 290, 60, 580, 420, 'rgba(10,16,40,.96)', '#8ab4ff', 2);
+    C.text('⚙ 游戏设置', C.VW / 2, 92, 26, '#eaf2ff', 'center', '900');
     var rows = [
-      {
-        label: '渲染距离', desc: '可见方块范围（越大越远，越耗性能）',
-        val: settings.render + ' 格',
-        dec: function () { settings.render = Math.max(8, settings.render - 4); saveSettings(); },
-        inc: function () { settings.render = Math.min(24, settings.render + 4); saveSettings(); }
-      },
-      {
-        label: '画质', desc: '雾效 / 描边 / 粒子 / 生物细节',
-        val: preset().label,
-        dec: function () { var k = Object.keys(QUALITY_PRESETS); settings.quality = k[(k.indexOf(settings.quality) - 1 + k.length) % k.length]; saveSettings(); },
-        inc: function () { var k = Object.keys(QUALITY_PRESETS); settings.quality = k[(k.indexOf(settings.quality) + 1) % k.length]; saveSettings(); }
-      },
-      {
-        label: '帧率上限', desc: '限制每秒帧数（0 = 不限，省电）',
-        val: settings.fps ? settings.fps + ' FPS' : '不限',
-        dec: function () { var a = [0, 30, 45, 60]; settings.fps = a[(a.indexOf(settings.fps) - 1 + a.length) % a.length]; applyFps(); saveSettings(); },
-        inc: function () { var a = [0, 30, 45, 60]; settings.fps = a[(a.indexOf(settings.fps) + 1) % a.length]; applyFps(); saveSettings(); }
-      }
+      { label: '渲染距离', val: settings.render + ' 格', key: 'render', min: 8, max: 24, step: 4 },
+      { label: '画质', val: ({ low: '流畅', medium: '标准', high: '高清' })[settings.quality], key: 'quality' },
+      { label: '帧率上限', val: settings.fps ? settings.fps + ' FPS' : '不限', key: 'fps' }
     ];
-    for (var i = 0; i < rows.length; i++) {
-      var R0 = rows[i], ry = py + 92 + i * 82;
-      C.roundRect(px + 26, ry, pw - 52, 68, 14, 'rgba(20,30,60,.8)', 'rgba(125,211,252,.35)', 1.5);
-      C.text(R0.label, px + 48, ry + 24, 19, '#e8f0ff', 'left', '800');
-      C.text(R0.desc, px + 48, ry + 48, 12, '#8fa3c8', 'left', '600');
-      var bx = px + pw - 216, by = ry + 14, bsz = 40, ix = bx + 122;
-      if (C.hit(bx, by, bsz, bsz, true)) R0.dec();
-      if (C.hit(ix, by, bsz, bsz, true)) R0.inc();
-      C.roundRect(bx, by, bsz, bsz, 10, 'rgba(120,180,255,.22)', '#7dd3fc', 1.5);
-      C.roundRect(ix, by, bsz, bsz, 10, 'rgba(120,180,255,.22)', '#7dd3fc', 1.5);
-      C.text('−', bx + bsz / 2, by + bsz / 2 + 1, 24, '#fff', 'center', '800');
-      C.text('+', ix + bsz / 2, by + bsz / 2 + 1, 24, '#fff', 'center', '800');
-      C.text(R0.val, bx + 81, by + bsz / 2 + 1, 15, '#fbbf24', 'center', '800');
+    for (var r = 0; r < rows.length; r++) {
+      var row = rows[r], ry = 150 + r * 90;
+      C.text(row.label, C.VW / 2 - 250, ry + 20, 17, '#bcd0f0', 'left', '700');
+      var bx = C.VW / 2 - 20, by = ry, bsz = 40, minus = bx, plus = bx + 174, ix = bx + 62;
+      if (C.hit(minus, by, bsz, bsz, true)) { cycle(row, -1); C.sfx(420, 0.05, 'sine', 0.035); }
+      if (C.hit(plus, by, bsz, bsz, true)) { cycle(row, 1); C.sfx(480, 0.05, 'sine', 0.035); }
+      C.roundRect(minus, by, bsz, bsz, 10, 'rgba(120,180,255,.22)', '#7dd3fc', 1.5);
+      C.roundRect(plus, by, bsz, bsz, 10, 'rgba(120,180,255,.22)', '#7dd3fc', 1.5);
+      C.text('−', minus + bsz / 2, by + bsz / 2 + 1, 24, '#fff', 'center', '800');
+      C.text('+', plus + bsz / 2, by + bsz / 2 + 1, 24, '#fff', 'center', '800');
+      C.roundRect(ix, by, 108, bsz, 10, 'rgba(255,255,255,.06)', 'rgba(140,180,255,.4)', 1);
+      C.text(row.val, ix + 54, by + bsz / 2 + 1, 15, '#fbbf24', 'center', '800');
     }
-    var closeY = py + ph - 56;
-    if (C.hit(VW / 2 - 80, closeY, 160, 40, true) || C.keyPress('escape')) {
-      showSettings = false; applyFps();
+    C.text('画质与帧率影响流畅度；低端机建议 流畅 + 30FPS + 12格', C.VW / 2, 420, 13, '#8fa3c8', 'center', '600');
+    if (C.button(C.VW / 2 - 90, 442, 180, 46, '完成', { fill: 'rgba(56,189,248,.3)' })) { showSettings = false; saveSettings(); }
+    ctx.restore();
+  }
+  function cycle(row, dir) {
+    if (row.key === 'render') settings.render = clamp(settings.render + dir * row.step, row.min, row.max);
+    else if (row.key === 'quality') { var qs = ['low', 'medium', 'high']; var i = qs.indexOf(settings.quality) + dir; settings.quality = qs[(i + qs.length) % qs.length]; }
+    else if (row.key === 'fps') { var fs = [0, 30, 45, 60]; var j = fs.indexOf(settings.fps) + dir; settings.fps = fs[(j + fs.length) % fs.length]; }
+    saveSettings();
+  }
+  function drawCraftPanel(ctx) {
+    ctx.save(); ctx.globalAlpha = 0.97;
+    C.panel(C.VW / 2 - 290, 70, 580, 400, 'rgba(10,16,40,.96)', '#ff9fd0', 2);
+    C.text('∑ 符文筛炼', C.VW / 2, 104, 26, '#ffe0f0', 'center', '900');
+    C.text('用采集的糖果筛炼永久能力', C.VW / 2, 134, 14, '#c8a8d8', 'center', '600');
+    var rk = Object.keys(RUNES);
+    for (var i = 0; i < rk.length; i++) {
+      var key = rk[i], rune = RUNES[key], ry = 164 + i * 66, owned = hasRune(key);
+      C.roundRect(C.VW / 2 - 260, ry, 520, 54, 12, owned ? 'rgba(80,200,140,.15)' : 'rgba(255,255,255,.04)', owned ? '#7ed957' : 'rgba(200,160,220,.35)', 1.5);
+      C.text(rune.name, C.VW / 2 - 240, ry + 20, 17, owned ? '#a8f0c0' : '#f0e0f0', 'left', '800');
+      C.text(rune.desc, C.VW / 2 - 240, ry + 40, 13, '#b8a8c8', 'left', '600');
+      if (!owned) {
+        var have = inv[B.CANDY] || 0;
+        var h = C.button(C.VW / 2 + 110, ry + 10, 138, 34, '筛炼 · ' + rune.cost + '糖果', { size: 13, fill: have >= rune.cost ? 'rgba(255,159,208,.3)' : 'rgba(120,120,140,.2)', border: have >= rune.cost ? '#ff9fd0' : '#666' });
+        if (h && have >= rune.cost) { inv[B.CANDY] -= rune.cost; runes.push(key); toast('获得符文：' + rune.name); C.sfx(600, 0.3, 'triangle', 0.06, 200); }
+      } else C.text('已拥有 ✓', C.VW / 2 + 178, ry + 28, 14, '#7ed957', 'center', '800');
     }
-    C.roundRect(VW / 2 - 80, closeY, 160, 40, 12, 'rgba(120,180,255,.25)', '#7dd3fc', 2);
-    C.text('完成', VW / 2, closeY + 20, 17, '#fff', 'center', '800');
-  }
-  function applyFps() { window.__FPS_CAP = settings.fps || 0; }
-
-  // ---------- 初始化场景 ----------
-  function initPlayerAtPortal(dkey) {
-    var seed = DIMORDER.indexOf(dkey) * 3 + 1;
-    var P = portals[dkey][0];
-    cam = { x: P.x + .5, y: (P.spawnY || 4) + 1.6, z: P.z + 5.5, yaw: 0, pitch: -.05 };
+    if (C.button(C.VW / 2 - 90, 440, 180, 42, '关闭', {})) showCraft = false;
+    ctx.restore();
   }
 
-  App.register('craft', function () {
-    return {
-      enter: function () {
-        state = 'play'; dim = 'overworld'; won = false;
-        vel = { y: 0 }; hp = maxHp = 10; runes = [];
-        inv = {}; inv[B.DIRT] = 12; inv[B.STONE] = 10; inv[B.WOOD] = 8; inv[B.GRASS] = 6;
-        sel = B.DIRT; mobs = []; drops = []; ebullets = []; particles = [];
-        atkCd = 0; hurtCd = 0; frame = 0; message = ''; messageT = 0; shake = 0;
-        walk = 0; digAnim = 0; placeAnim = 0; showCraft = false; showSettings = false;
-        joy.active = false; look.active = false; look.dx = 0; look.dy = 0;
-        look.id = -1; joy.id = -1; interactTap = false; btn = {}; pendingTap = null; joyBase = null;
-        loadSettings(); bindTouch(); applyFps();
-        worlds = {}; portals = {};
-        genWorld('overworld');
-        world = worlds['overworld'];
-        initPlayerAtPortal('overworld');
-        spawnMobs('overworld');
-        updateBasis();
-        installTest();
-        toast('沙盒模式 · 左摇杆移动 右屏拖动转向 空格跳 Q挖 R放 F攻击');
-      },
-      exit: function () { unbindTouch(); window.__FPS_CAP = 0; window.__CRAFT3D = null; },
-      update: function (dt) { update(dt); },
-      draw: function (ctx) { draw(ctx); }
-    };
-  });
-
-  // ---------- 测试钩子 ----------
+  // ---------------- 测试钩子 ----------------
   function installTest() {
-    window.__CRAFT3D = {
+    global.__CRAFT3D = {
       ready: true,
       snap: function () {
-        return { state: state, dim: dim, x: +cam.x.toFixed(2), y: +cam.y.toFixed(2), z: +cam.z.toFixed(2),
-          hp: hp, sel: sel, inv: inv, runes: runes.slice(), mobs: mobs.filter(function (m) { return !m.dead; }).length,
-          bossHp: (function () { for (var i = 0; i < mobs.length; i++) if (CT[mobs[i].type].boss && !mobs[i].dead) return mobs[i].hp; return 0; })(),
-          won: won, blocks: Object.keys(worlds).length, frame: frame,
+        var boss = null;
+        for (var i = 0; i < mobs.length; i++) if (mobs[i].type === 'shailong' && !mobs[i].dead) { boss = mobs[i]; break; }
+        return {
+          state: state, dim: dim, x: cam.x, y: cam.y, z: cam.z, yaw: cam.yaw, pitch: cam.pitch,
+          hp: hp, won: won, blocks: Object.keys(worlds).length, mobs: mobs.filter(function (m) { return !m.dead; }).length,
+          bossHp: boss ? boss.hp : 0, inv: inv, runes: runes.slice(), frame: frame,
           settings: { render: settings.render, quality: settings.quality, fps: settings.fps },
-          joy: { active: joy.active, dx: +joy.dx.toFixed(3), dy: +joy.dy.toFixed(3) },
-          look: { active: look.active, yaw: +cam.yaw.toFixed(3), pitch: +cam.pitch.toFixed(3) },
-          showSettings: showSettings
+          joy: { active: joy.active, dx: joy.dx, dy: joy.dy }, look: { yaw: cam.yaw, pitch: cam.pitch },
+          showSettings: showSettings, renderCount: blockMeshes.length, threeOK: !!renderer
         };
       },
-      setSetting: function (k, v) {
-        if (k === 'render') settings.render = Math.max(8, Math.min(24, v));
-        else if (k === 'quality' && QUALITY_PRESETS[v]) settings.quality = v;
-        else if (k === 'fps') settings.fps = v;
-        saveSettings(); applyFps();
-      },
-      openSettings: function () { showSettings = !showSettings; },
       start: function () { state = 'play'; },
-      setDim: function (d) { if (DIMS[d]) switchDim(d); },
-      portal: function () { tryPortal(); },
-      dig: function () { doDig(); },
-      place: function () { doPlace(); },
+      setDim: function (d) { setDim(d); },
+      dig: function () { atkCd = 0; dig(); },
+      place: function () { atkCd = 0; place(); },
       attack: function () { atkCd = 0; attack(); },
-      give: function (id, n) { inv[id] = (inv[id] || 0) + (n || 1); },
-      select: function (id) { sel = id; },
-      addRune: function (id) { if (runes.indexOf(id) < 0) runes.push(id); },
-      hurtBoss: function (n) { for (var i = 0; i < mobs.length; i++) if (CT[mobs[i].type].boss && !mobs[i].dead) { mobs[i].hp -= (n || 999); if (mobs[i].hp <= 0) killMob(mobs[i]); return; } },
-      moveTo: function (x, z) { cam.x = x; cam.z = z; },
+      faceTo: function (dx, dy, dz) {
+        var l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+        cam.yaw = Math.atan2(-dx, -dz);
+        cam.pitch = Math.asin(clamp(dy / l, -1, 1));
+      },
+      moveTo: function (x, z) { cam.x = x; cam.z = z; cam.y = surfaceY(x, z, DIMORDER.indexOf(dim) * 7 + 3) + 1 + EYE; meshDirty = true; rebuildMeshes(); },
       getBlock: function (x, y, z) { return getB(x, y, z); },
-      setBlock: function (x, y, z, v) { setB(x, y, z, v); },
-      faceTo: function (dx, dy, dz) { var l = Math.sqrt(dx * dx + dy * dy + dz * dz); fwd.x = dx / l; fwd.y = dy / l; fwd.z = dz / l; cam.yaw = Math.atan2(fwd.x, fwd.z); cam.pitch = Math.asin(fwd.y); updateRightUp(); },
-      joyMove: function (dx, dy) { joy.active = true; joy.dx = dx; joy.dy = dy; },
-      stopJoy: function () { joy.active = false; }
+      give: function (a, b) { inv[B.CANDY] = (inv[B.CANDY] || 0) + (b || 10); inv[a || B.STONE] = (inv[a || B.STONE] || 0) + (b || 10); },
+      addRune: function (r) { if (RUNES[r] && runes.indexOf(r) < 0) runes.push(r); },
+      hurtBoss: function (n) { for (var i = 0; i < mobs.length; i++) if (mobs[i].type === 'shailong' && !mobs[i].dead) { mobs[i].hp -= n; if (mobs[i].hp <= 0) killMob(mobs[i]); break; } },
+      setSetting: function (k, v) { settings[k] = v; saveSettings(); },
+      openSettings: function () { showSettings = !showSettings; },
+      select: function (i) { selIdx = i % ITEMS.length; sel = ITEMS[selIdx]; },
+      rebuild: function () { meshDirty = true; rebuildMeshes(); }
     };
   }
-})();
+
+  // ---------------- 场景注册 ----------------
+  global.App.register('craft', function () {
+    return {
+      enter: function () {
+        if (!scene) initScene();
+        C.set3D(true);
+        loadSettings();
+        state = 'play'; won = false; vel = { y: 0 }; hp = maxHp = 10; runes = [];
+        inv = {}; inv[B.DIRT] = 16; inv[B.STONE] = 12; inv[B.WOOD] = 10; inv[B.GRASS] = 8; inv[B.CANDY] = 20;
+        sel = B.DIRT; selIdx = 1; frame = 0; message = ''; messageT = 0; shake = 0; walk = 0;
+        digAnim = 0; placeAnim = 0; showCraft = false; showSettings = false;
+        atkCd = 0; hurtCd = 0; onGround = false;
+        for (var pe = 0; pe < ebullets.length; pe++) scene.remove(ebullets[pe].mesh);
+        for (var pp = 0; pp < particles.length; pp++) scene.remove(particles[pp].mesh);
+        ebullets = []; particles = [];
+        joy.active = false; look.active = false; mTouch = {}; pendingTap = null;
+        worlds = {}; portals = {};
+        genWorld('overworld'); world = worlds['overworld'];
+        setDim('overworld', false);
+        applyDimLook('overworld');
+        bindTouch(); installTest();
+        toast('WASD移动 空格跳 Q挖 R放 F攻 E门 C合成');
+      },
+      exit: function () {
+        global.__FPS_CAP = 0;
+        unbindTouch();
+        for (var i = 0; i < particles.length; i++) scene.remove(particles[i].mesh);
+        for (var j = 0; j < ebullets.length; j++) scene.remove(ebullets[j].mesh);
+        particles = []; ebullets = [];
+        global.__CRAFT3D = null;
+      },
+      update: function (dt) {
+        if (!scene) return;
+        frame++;
+        if (pendingTap) { C.input.pointer.x = pendingTap.x; C.input.pointer.y = pendingTap.y; C.input.pointer.pressed = true; pendingTap = null; }
+        if (state !== 'play') return;
+        if (atkCd > 0) atkCd--; if (hurtCd > 0) hurtCd--;
+        if (digAnim > 0) digAnim -= 0.06; if (placeAnim > 0) placeAnim -= 0.06;
+        if (messageT > 0) messageT--;
+        if (shake > 0) shake -= 0.5;
+        if (C.keyDown('arrowleft')) cam.yaw -= 0.04;
+        if (C.keyDown('arrowright')) cam.yaw += 0.04;
+        if (C.keyDown('arrowup')) cam.pitch = clamp(cam.pitch - 0.035, -1.25, 1.25);
+        if (C.keyDown('arrowdown')) cam.pitch = clamp(cam.pitch + 0.035, -1.25, 1.25);
+        updatePlayer(dt);
+        updateMobs(dt);
+        updateParticles(dt);
+        camera.position.set(cam.x, cam.y, cam.z);
+        camera.rotation.y = cam.yaw; camera.rotation.x = cam.pitch;
+        sun.position.set(cam.x + 30, 48, cam.z + 20); sun.target.position.set(cam.x, 0, cam.z); sun.target.updateMatrixWorld();
+        var cx = Math.floor(cam.x), cz = Math.floor(cam.z);
+        if (meshDirty || cx !== lastCellX || cz !== lastCellZ || R() !== lastR) rebuildMeshes();
+        for (var pi = 0; pi < portalMeshes.length; pi++) portalMeshes[pi].material.opacity = 0.72 + Math.sin(frame * 0.08) * 0.14;
+      },
+      draw: function (ctx) {
+        if (!scene) return;
+        C.render3D(scene, camera);
+        C.beginHUD();
+        drawHUD(ctx);
+        if (showSettings) drawSettingsPanel(ctx);
+        else if (showCraft) drawCraftPanel(ctx);
+      }
+    };
+  });
+})(window);

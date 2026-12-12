@@ -24,6 +24,12 @@ public class MainActivity extends Activity {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        // WebGL / 3D 渲染所需
+        s.setAllowFileAccess(true);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN) {
+            s.setAllowUniversalAccessFromFileURLs(true);
+        }
+        try { s.setRenderPriority(WebSettings.RenderPriority.HIGH); } catch (Exception ignore) {}
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setLoadWithOverviewMode(true);

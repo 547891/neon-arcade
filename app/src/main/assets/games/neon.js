@@ -1,355 +1,371 @@
-/* NEON STRIKE - 10 levels, each with a boss, full campaign */
-(function () {
+/* 霓虹突袭 3D — 真 WebGL 3D 太空射击，精致战机建模，10 关关卡制 + BOSS */
+(function (global) {
   'use strict';
-  var C = Core, VW = C.VW, VH = C.VH;
-
+  var THREE = global.THREE, C = global.Core;
   var LEVELS = [
-    { name: '近地轨道', en: 'LOW ORBIT', quota: 8,  bossHp: 26, spd: 1.00, col: '#22d3ee' },
-    { name: '小行星带', en: 'ASTEROID BELT', quota: 10, bossHp: 36, spd: 1.10, col: '#38bdf8' },
-    { name: '木星风暴', en: 'JUPITER STORM', quota: 12, bossHp: 48, spd: 1.20, col: '#818cf8' },
-    { name: '土星环带', en: 'SATURN RINGS', quota: 14, bossHp: 60, spd: 1.30, col: '#a78bfa' },
-    { name: '深空走廊', en: 'DEEP CORRIDOR', quota: 16, bossHp: 74, spd: 1.40, col: '#c084fc' },
-    { name: '猎户星云', en: 'ORION NEBULA', quota: 18, bossHp: 90, spd: 1.50, col: '#f472b6' },
-    { name: '黑洞边缘', en: 'EVENT HORIZON', quota: 20, bossHp: 108, spd: 1.62, col: '#fb7185' },
-    { name: '虫洞跃迁', en: 'WORMHOLE', quota: 22, bossHp: 128, spd: 1.74, col: '#fbbf24' },
-    { name: '未知星域', en: 'UNKNOWN SECTOR', quota: 24, bossHp: 150, spd: 1.86, col: '#34d399' },
-    { name: '母舰核心', en: 'MOTHERSHIP CORE', quota: 26, bossHp: 180, spd: 2.00, col: '#f43f5e' }
+    { name: '序章·巡航', quota: 8,  spd: 7,  types: ['scout'], sky: 0x070c22 },
+    { name: '侦察编队', quota: 10, spd: 8,  types: ['scout', 'scout', 'serpent'], sky: 0x0a0c2a },
+    { name: '蛇形突袭', quota: 12, spd: 9,  types: ['scout', 'serpent', 'serpent'], sky: 0x0d0a30 },
+    { name: '重甲来袭', quota: 13, spd: 9.5,types: ['scout', 'serpent', 'heavy'], sky: 0x120a2e },
+    { name: '交叉火力', quota: 15, spd: 10, types: ['serpent', 'heavy', 'scout'], sky: 0x0a1038 },
+    { name: '深空伏击', quota: 16, spd: 10.5,types: ['serpent', 'heavy', 'heavy'], sky: 0x140a34 },
+    { name: '精英舰群', quota: 18, spd: 11, types: ['scout', 'serpent', 'heavy'], sky: 0x1a0a30 },
+    { name: '火线突破', quota: 20, spd: 11.5,types: ['serpent', 'heavy', 'heavy'], sky: 0x10083a },
+    { name: '母舰护卫', quota: 22, spd: 12, types: ['heavy', 'serpent', 'heavy'], sky: 0x1c0838 },
+    { name: '终局·母舰', quota: 0,  spd: 12, types: ['scout'], sky: 0x20063a, boss: true }
   ];
+  var scene, camera, renderer, stars, grid, ambient, sun;
+  var state = 'brief', level = 1, lives = 3, killed = 0, quota = 8, score = 0, best = 0;
+  var px = 0, py = 0, frame = 0, spawnT = 0, shake = 0, message = '', messageT = 0;
+  var enemies = [], bullets = [], ebullets = [], particles = [], boss = null;
+  var playerMesh, engineGlow;
+  var testHook = null;
+  var geo = {}, mat = {};
+  var touchActive = false, touchPx = 0, touchPy = 0;
 
-  var state, level, lives, score, combo, comboTimer, frame, spawnTick, shootTick;
-  var player, bullets, enemies, ebullets, particles, stars, boss, bossTimer, quota, killed;
-  var pointerX = null, paused = false;
+  function G(kind, a, b, c) { var key = kind + a + '_' + b + '_' + c; return geo[key] || (geo[key] = kind === 'cone' ? new THREE.ConeGeometry(a, b, c) : kind === 'box' ? new THREE.BoxGeometry(a, b, c) : kind === 'sph' ? new THREE.SphereGeometry(a, b, c) : new THREE.CylinderGeometry(a, b, c, 8)); }
+  function M(color, em, opacity) {
+    var key = 'm' + color + '_' + (em || 0) + '_' + (opacity || 1);
+    if (mat[key]) return mat[key];
+    var o = { color: color, flatShading: true, metalness: 0.45, roughness: 0.4 };
+    if (em) { o.emissive = new THREE.Color(em); o.emissiveIntensity = 0.85; }
+    if (opacity && opacity < 1) { o.transparent = true; o.opacity = opacity; }
+    return (mat[key] = new THREE.MeshStandardMaterial(o));
+  }
+  function add(g, geometry, material, x, y, z, rx, ry, rz, sx, sy, sz) {
+    var m = new THREE.Mesh(geometry, material);
+    m.position.set(x || 0, y || 0, z || 0);
+    if (rx || ry || rz) m.rotation.set(rx || 0, ry || 0, rz || 0);
+    if (sx !== undefined) m.scale.set(sx, sy, sz);
+    g.add(m); return m;
+  }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
 
-  function initArrays() {
-    bullets = []; enemies = []; ebullets = []; particles = [];
-    boss = null; bossTimer = 0; pointerX = null;
+  // ---------- 精致战机建模 ----------
+  function makePlayer() {
+    var g = new THREE.Group();
+    add(g, G('cone', 0.5, 1.7, 4), M(0x38bdf8, 0x0a4a7a), 0, 0, -0.3, Math.PI / 2, 0, Math.PI / 4, 1, 1, 0.55);
+    add(g, G('cone', 0.34, 1.1, 4), M(0x7dd3fc, 0x1a6aaa), 0, 0.18, -0.9, Math.PI / 2, 0, Math.PI / 4);
+    add(g, G('box', 1.5, 0.08, 0.55), M(0x2563a8, 0x082a55), -0.75, -0.05, 0.15, 0, 0.22, -0.12);
+    add(g, G('box', 1.5, 0.08, 0.55), M(0x2563a8, 0x082a55), 0.75, -0.05, 0.15, 0, -0.22, 0.12);
+    add(g, G('box', 0.08, 0.5, 0.5), M(0xa78bfa, 0x4a2a8a), 0, 0.3, 0.5, 0.3, 0, 0);
+    add(g, G('sph', 0.28, 10, 8), M(0xe0f2fe, 0x3a9ad0, 0.75), 0, 0.22, -0.35, 0, 0, 0, 1, 0.6, 1.4);
+    add(g, G('cyl', 0.22, 0.22, 0.5), M(0x94a3b8, 0x1a2a4a), -0.42, -0.05, 0.55, Math.PI / 2, 0, 0);
+    add(g, G('cyl', 0.22, 0.22, 0.5), M(0x94a3b8, 0x1a2a4a), 0.42, -0.05, 0.55, Math.PI / 2, 0, 0);
+    engineGlow = add(g, G('sph', 0.2, 8, 6), M(0x38bdf8, 0x38bdf8), 0, -0.05, 0.85);
+    add(g, G('cone', 0.22, 1.1, 8), M(0x7dd3fc, 0x38bdf8, 0.5), -0.42, -0.05, 1.2, -Math.PI / 2, 0, 0);
+    add(g, G('cone', 0.22, 1.1, 8), M(0x7dd3fc, 0x38bdf8, 0.5), 0.42, -0.05, 1.2, -Math.PI / 2, 0, 0);
+    return g;
   }
-  function resetStars() {
-    stars = [];
-    for (var i = 0; i < 90; i++) stars.push({ x: Math.random() * VW, y: Math.random() * VH, s: Math.random() * 1.8 + .4, v: Math.random() * 1.6 + .5, h: Math.random() * .5 + .5 });
+  function makeEnemy(type) {
+    var g = new THREE.Group();
+    if (type === 'scout') {
+      add(g, G('cone', 0.4, 1.2, 4), M(0xf472b6, 0x8a1a5a), 0, 0, 0, -Math.PI / 2, 0, Math.PI / 4, 1, 1, 0.6);
+      add(g, G('box', 1.3, 0.06, 0.4), M(0xbe185d, 0x6a1040), 0, 0, 0.2);
+      add(g, G('sph', 0.12, 8, 6), M(0xfecdd3, 0xf43f5e), 0, 0, -0.5);
+    } else if (type === 'serpent') {
+      add(g, G('cone', 0.3, 1.5, 5), M(0xa78bfa, 0x4a2a9a), 0, 0, 0, -Math.PI / 2, 0, 0);
+      add(g, G('box', 0.1, 0.7, 0.5), M(0x7c3aed, 0x4a1a9a), -0.45, 0, 0.2, 0, 0, 0.4);
+      add(g, G('box', 0.1, 0.7, 0.5), M(0x7c3aed, 0x4a1a9a), 0.45, 0, 0.2, 0, 0, -0.4);
+      add(g, G('sph', 0.13, 8, 6), M(0xddd6fe, 0xa78bfa), 0, 0, -0.6);
+    } else {
+      add(g, G('box', 1.3, 0.6, 1.1), M(0xf59e0b, 0x8a4a00), 0, 0, 0);
+      add(g, G('box', 2.0, 0.15, 0.5), M(0xb45309, 0x6a2a00), 0, 0, 0.1);
+      add(g, G('box', 0.3, 0.3, 0.3), M(0xfde68a, 0xfbbf24), 0, 0.35, -0.2);
+      add(g, G('sph', 0.18, 10, 8), M(0xffedd5, 0xf59e0b), 0, 0, -0.6);
+      add(g, G('sph', 0.12, 8, 6), M(0x38bdf8, 0x38bdf8), -0.4, -0.15, 0.55);
+      add(g, G('sph', 0.12, 8, 6), M(0x38bdf8, 0x38bdf8), 0.4, -0.15, 0.55);
+    }
+    return g;
   }
-  function beginLevel() {
-    C.unlockAudio();
-    var L = LEVELS[level - 1];
-    quota = L.quota; killed = 0;
-    player = { x: VW / 2, y: VH - 64, r: 20, inv: 0, tilt: 0 };
-    lives = 3; combo = 0; comboTimer = 0; frame = 0; spawnTick = 0; shootTick = 0;
-    bullets = []; enemies = []; ebullets = []; particles = []; boss = null; bossTimer = 0;
-    paused = false;
-    state = 'play';
-    C.sfx(440, .12, 'triangle', .05, 220);
+  function makeBoss() {
+    var g = new THREE.Group();
+    add(g, G('box', 6, 1.6, 2.4), M(0xbe185d, 0x6a0a3a), 0, 0, 0);
+    add(g, G('box', 7.5, 0.35, 1.2), M(0x9d174d, 0x4a0830), 0, 0.2, 0.3);
+    add(g, G('sph', 1.1, 14, 10), M(0xf472b6, 0xa21a6a), 0, 0.1, -1.2);
+    add(g, G('sph', 0.45, 12, 10), M(0xfecdd3, 0xf43f5e), 0, 0.1, -2.0);
+    for (var s = -1; s <= 1; s += 2) {
+      add(g, G('cyl', 0.4, 0.4, 1.2), M(0x4c1d95, 0x2a0a6a), s * 2.4, -0.2, -0.5, Math.PI / 2, 0, 0);
+      add(g, G('sph', 0.3, 10, 8), M(0xa78bfa, 0xa78bfa), s * 2.4, -0.2, -1.1);
+      add(g, G('cone', 0.5, 1.4, 8), M(0xfb7185, 0xfb7185, 0.6), s * 2.4, -0.2, 1.6, -Math.PI / 2, 0, 0);
+    }
+    add(g, G('sph', 0.6, 12, 10), M(0xfde047, 0xfacc15), 0, 1.0, 0, 0, 0, 0, 1, 0.6, 1);
+    return g;
   }
+
+  function initScene() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(66, 1, 0.1, 260);
+    renderer = C.renderer;
+    ambient = new THREE.AmbientLight(0x8090c0, 0.6); scene.add(ambient);
+    sun = new THREE.DirectionalLight(0xffffff, 0.9); sun.position.set(5, 10, 8); scene.add(sun);
+    var p = new THREE.DirectionalLight(0xa855f7, 0.5); p.position.set(-8, -4, -10); scene.add(p);
+    var pts = new Float32Array(900 * 3);
+    for (var i = 0; i < 900; i++) { pts[i * 3] = rnd(-70, 70); pts[i * 3 + 1] = rnd(-40, 40); pts[i * 3 + 2] = rnd(-140, 20); }
+    var pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    stars = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xbfe0ff, size: 0.35, transparent: true, opacity: 0.9 }));
+    scene.add(stars);
+    grid = new THREE.GridHelper(180, 36, 0x3b82f6, 0x1e3a8a);
+    grid.position.y = -9; grid.material.transparent = true; grid.material.opacity = 0.35;
+    scene.add(grid);
+    playerMesh = makePlayer(); scene.add(playerMesh);
+    onResize();
+    if (!C._neonResizeBound) { C.onResize3D(onResize); C._neonResizeBound = true; }
+  }
+  function onResize() { if (camera) { camera.aspect = (global.innerWidth || 960) / (global.innerHeight || 540); camera.updateProjectionMatrix(); } }
+  function applyLevelLook() { scene.background = new THREE.Color(LEVELS[level - 1].sky); scene.fog = new THREE.Fog(LEVELS[level - 1].sky, 40, 150); }
+
+  function clearEntities() {
+    var i;
+    for (i = 0; i < enemies.length; i++) scene.remove(enemies[i].g);
+    for (i = 0; i < bullets.length; i++) scene.remove(bullets[i].mesh);
+    for (i = 0; i < ebullets.length; i++) scene.remove(ebullets[i].mesh);
+    for (i = 0; i < particles.length; i++) scene.remove(particles[i].mesh);
+    enemies = []; bullets = []; ebullets = []; particles = [];
+    if (boss) { scene.remove(boss.g); boss = null; }
+  }
+  function startLevel() {
+    clearEntities();
+    quota = LEVELS[level - 1].quota; killed = 0; spawnT = 40; state = 'play';
+    applyLevelLook();
+    if (LEVELS[level - 1].boss) { boss = { g: makeBoss(), hp: 160, maxhp: 160, x: 0, t: 0, fire: 60 }; boss.g.position.set(0, 0, -32); scene.add(boss.g); }
+    toast('第 ' + level + ' 关 · ' + LEVELS[level - 1].name);
+  }
+  function toast(m) { message = m; messageT = 100; }
+
   function spawnEnemy() {
-    var L = LEVELS[level - 1], roll = Math.random(), type, vy, hp, r, col, pts;
-    if (roll < .55) { type = 'scout'; vy = 1.7 + level * .16; hp = 1; r = 14; col = L.col; pts = 10; }
-    else if (roll < .86) { type = 'zig'; vy = 1.4 + level * .14; hp = 2; r = 17; col = '#a78bfa'; pts = 20; }
-    else { type = 'tank'; vy = 1.0 + level * .1; hp = 4 + Math.floor(level / 3); r = 25; col = '#f472b6'; pts = 40; }
-    enemies.push({ x: 60 + Math.random() * (VW - 120), y: -40, vy: vy * (L.spd / (1 + level * .16)) * (1 + level * .16),
-      hp: hp, maxhp: hp, r: r, type: type, col: col, pts: pts, phase: Math.random() * 6.28, fire: 50 + Math.random() * 90 });
+    var types = LEVELS[level - 1].types, type = types[(Math.random() * types.length) | 0];
+    var g = makeEnemy(type);
+    var x = rnd(-8, 8), y = rnd(-4, 4), z = -70;
+    g.position.set(x, y, z); scene.add(g);
+    enemies.push({ g: g, type: type, x: x, y: y, z: z, hp: type === 'heavy' ? 4 : (type === 'serpent' ? 2 : 1), t: rnd(0, 6.28), phase: rnd(0, 6.28) });
   }
-  function spawnBoss() {
-    var L = LEVELS[level - 1];
-    boss = { x: VW / 2, y: -70, r: 52, hp: L.bossHp, maxhp: L.bossHp, col: L.col, phase: 0, fire: 90, dir: 1, entered: false };
-    C.sfx(180, .5, 'sawtooth', .07, 120);
+  function shoot() {
+    var m = new THREE.Mesh(G('sph', 0.14, 8, 6), M(0x7dd3fc, 0x38bdf8));
+    m.position.set(px, py, -1); scene.add(m);
+    bullets.push({ mesh: m, x: px, y: py, z: -1 });
+    C.sfx(720, 0.06, 'square', 0.03, -300);
+  }
+  function bossShoot(bx, by) {
+    var m = new THREE.Mesh(G('sph', 0.24, 10, 8), M(0xfb7185, 0xfb7185));
+    m.position.set(bx, by, boss.g.position.z + 1); scene.add(m);
+    var dx = px - bx, dy = py - by, dz = 2 - boss.g.position.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    ebullets.push({ mesh: m, x: bx, y: by, z: boss.g.position.z + 1, vx: dx / d * 14, vy: dy / d * 14, vz: dz / d * 14, life: 160 });
+  }
+  function burst(x, y, z, color, n) {
+    for (var i = 0; i < (n || 12); i++) {
+      var m = new THREE.Mesh(G('sph', 0.13, 6, 5), M(color, color));
+      m.position.set(x, y, z); scene.add(m);
+      particles.push({ mesh: m, x: x, y: y, z: z, vx: rnd(-5, 5), vy: rnd(-5, 5), vz: rnd(-5, 5), life: 30, max: 30 });
+    }
+  }
+  function hitPlayer() {
+    if (state !== 'play') return;
+    lives--; shake = 10; C.sfx(140, 0.25, 'sawtooth', 0.07, -80);
+    burst(px, py, 0, 0x38bdf8, 20);
+    if (lives <= 0) { state = 'over'; C.save.set('prog_neon', Math.max(parseInt(C.save.get('prog_neon', '0'), 10) || 0, level - 1)); }
+  }
+  function killEnemy(e, i) {
+    scene.remove(e.g); enemies.splice(i, 1);
+    killed++; score += e.type === 'heavy' ? 40 : (e.type === 'serpent' ? 25 : 15);
+    burst(e.x, e.y, e.z, e.type === 'heavy' ? 0xf59e0b : (e.type === 'serpent' ? 0xa78bfa : 0xf472b6));
+    C.sfx(320, 0.1, 'triangle', 0.05, 200);
+  }
+  function checkClear() {
+    if (LEVELS[level - 1].boss) return;
+    if (killed >= quota && state === 'play') { state = 'clear'; C.save.best('neon', score); C.sfx(520, 0.3, 'triangle', 0.07, 300); }
   }
   function killBoss() {
     if (!boss) return;
-    boom(boss.x, boss.y, boss.col, 70);
-    score += 200 + level * 50;
-    boss = null;
-    C.sfx(120, .6, 'sawtooth', .08, -70);
-    state = 'clear';
-    if (score > C.save.getBest('neon')) C.save.best('neon', score);
+    burst(boss.g.position.x, boss.g.position.y, boss.g.position.z, 0xf472b6, 60);
+    burst(boss.g.position.x, boss.g.position.y, boss.g.position.z, 0xfde047, 40);
+    scene.remove(boss.g); boss = null;
+    score += 1000; C.save.best('neon', score);
+    if (level >= 10) { state = 'win'; C.save.set('prog_neon', 10); } else state = 'clear';
+    shake = 14; C.sfx(660, 0.5, 'triangle', 0.08, 300);
   }
-  function advance() {
-    if (level >= 10) {
-      state = 'win';
-      C.save.set('prog_neon', 10);
-      C.save.best('neon', score);
+
+  function update(dt) {
+    frame++;
+    if (state === 'brief' || state === 'over' || state === 'win' || state === 'clear') {
+      var pos = stars.geometry.attributes.position.array;
+      for (var si = 2; si < pos.length; si += 3) { pos[si] += 0.35; if (pos[si] > 20) pos[si] = -140; }
+      stars.geometry.attributes.position.needsUpdate = true;
+      grid.position.z = (grid.position.z + dt * 3) % 5;
+      if (messageT > 0) messageT--;
+      // 非游戏状态也要摆好相机与战机，避免相机停在原点穿过模型
+      playerMesh.position.set(px, py, 0);
+      playerMesh.rotation.set(0, 0, Math.sin(frame * 0.02) * 0.05);
+      camera.position.set(0, 2.6, 15); camera.lookAt(0, 0, -20);
       return;
     }
-    level++;
-    state = 'brief';
-  }
-  function boom(x, y, col, n) {
-    for (var i = 0; i < (n || 16); i++) {
-      var a = Math.random() * 6.283, sp = Math.random() * 3.4 + .6;
-      particles.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, dec: .012 + Math.random() * .02, col: col, size: Math.random() * 3 + 1.4 });
+    var k = C.input.keys, spd = 11 * dt;
+    if (k['a'] || k['arrowleft']) px -= spd;
+    if (k['d'] || k['arrowright']) px += spd;
+    if (k['w'] || k['arrowup']) py += spd;
+    if (k['s'] || k['arrowdown']) py -= spd;
+    if (touchActive) { px = touchPx; py = touchPy; }
+    px = C.clamp(px, -8.5, 8.5); py = C.clamp(py, -4.5, 4.5);
+    playerMesh.position.set(px, py, 0);
+    playerMesh.rotation.z = -(px - (playerMesh.userData.lx || px)) * 0.08;
+    playerMesh.rotation.x = (py - (playerMesh.userData.ly || py)) * 0.04;
+    playerMesh.userData.lx = px; playerMesh.userData.ly = py;
+    if (engineGlow) engineGlow.scale.setScalar(0.8 + Math.sin(frame * 0.5) * 0.25);
+    if (frame % 7 === 0) shoot();
+    var lspd = LEVELS[level - 1].spd;
+    spawnT--;
+    if (spawnT <= 0 && killed + enemies.length < quota && !LEVELS[level - 1].boss) { spawnEnemy(); spawnT = Math.max(24, 70 - level * 4); }
+    for (var ei = enemies.length - 1; ei >= 0; ei--) {
+      var e = enemies[ei]; e.z += lspd * dt; e.t += 0.04;
+      if (e.type === 'serpent') e.x += Math.sin(e.t + e.phase) * 0.05;
+      e.g.position.set(e.x, e.y, e.z); e.g.rotation.z = Math.sin(e.t) * 0.25;
+      if (e.z > 6) { scene.remove(e.g); enemies.splice(ei, 1); hitPlayer(); continue; }
     }
-  }
-  function playerHit() {
-    if (player.inv > 0 || state !== 'play') return;
-    lives--; combo = 0; player.inv = 90; boom(player.x, player.y, '#f87171', 24);
-    C.sfx(120, .35, 'sawtooth', .08, -70);
-    if (lives <= 0) { state = 'over'; if (score > C.save.getBest('neon')) C.save.best('neon', score); }
-  }
-  function addScore(pts) {
-    combo++; comboTimer = 110;
-    score += pts + (combo >= 3 ? Math.floor(combo / 3) * 5 : 0);
-  }
-
-  function update() {
-    frame++;
-    for (var i = 0; i < stars.length; i++) {
-      var s = stars[i]; s.y += s.v * (state === 'play' && !paused ? 1 : .35);
-      if (s.y > VH) { s.y = -4; s.x = Math.random() * VW; }
-    }
-    if (state !== 'play' || paused) { updateParticles(); return; }
-    var L = LEVELS[level - 1];
-
-    var dir = (C.keyDown('d') || C.keyDown('arrowright') ? 1 : 0) - (C.keyDown('a') || C.keyDown('arrowleft') ? 1 : 0);
-    if (dir) player.x += dir * 7.5;
-    else if (pointerX !== null) player.x += (pointerX - player.x) * .18;
-    player.x = C.clamp(player.x, player.r + 6, VW - player.r - 6);
-    player.tilt += (dir * .3 - player.tilt) * .15;
-    if (player.inv > 0) player.inv--;
-
-    shootTick++;
-    if (shootTick % 8 === 0) {
-      bullets.push({ x: player.x - 9, y: player.y - 14, vy: -12 });
-      bullets.push({ x: player.x + 9, y: player.y - 14, vy: -12 });
-      if (level >= 3) bullets.push({ x: player.x, y: player.y - 20, vy: -14 });
-      C.sfx(680, .045, 'square', .016, 160);
-    }
-
-    if (!boss && killed < quota) {
-      spawnTick++;
-      var gap = Math.max(20, 56 - level * 2);
-      if (spawnTick >= gap) { spawnTick = 0; spawnEnemy(); if (level >= 4 && Math.random() < .35) spawnEnemy(); }
-    }
-    if (killed >= quota && !boss) { bossTimer++; if (bossTimer > 50) spawnBoss(); }
-
-    for (var i = bullets.length - 1; i >= 0; i--) { var b = bullets[i]; b.y += b.vy; if (b.y < -20) bullets.splice(i, 1); }
-
-    for (var i = enemies.length - 1; i >= 0; i--) {
-      var e = enemies[i]; e.y += e.vy;
-      if (e.type === 'zig') e.x += Math.sin(frame * .05 + e.phase) * 1.6;
-      e.x = C.clamp(e.x, e.r, VW - e.r);
-      e.fire--;
-      if (e.type === 'tank' && e.fire <= 0 && e.y > 0 && e.y < VH * .7) {
-        ebullets.push({ x: e.x, y: e.y + e.r, vx: (player.x - e.x) / 55, vy: 3.4, r: 5 });
-        e.fire = 100 + Math.random() * 70;
-      }
-      if (e.y > VH + e.r) { enemies.splice(i, 1); combo = 0; playerHit(); continue; }
+    for (var bi = bullets.length - 1; bi >= 0; bi--) {
+      var b = bullets[bi]; b.z -= 46 * dt; b.mesh.position.set(b.x, b.y, b.z);
+      if (b.z < -100) { scene.remove(b.mesh); bullets.splice(bi, 1); continue; }
       var hit = false;
-      for (var j = bullets.length - 1; j >= 0; j--) {
-        var b = bullets[j], dx = b.x - e.x, dy = b.y - e.y;
-        if (dx * dx + dy * dy < (e.r + 6) * (e.r + 6)) {
-          bullets.splice(j, 1); e.hp--; boom(b.x, b.y, e.col, 4);
-          if (e.hp <= 0) { boom(e.x, e.y, e.col, e.type === 'tank' ? 30 : 18); addScore(e.pts); killed++; C.sfx(e.type === 'tank' ? 150 : 420, .12, 'triangle', .05, -60); enemies.splice(i, 1); }
-          else C.sfx(520, .04, 'square', .02, -80);
-          hit = true; break;
+      for (var e2 = enemies.length - 1; e2 >= 0; e2--) {
+        var en = enemies[e2];
+        if (Math.abs(en.x - b.x) < 1.1 && Math.abs(en.y - b.y) < 1.0 && Math.abs(en.z - b.z) < 1.6) {
+          en.hp--; hit = true; scene.remove(b.mesh); bullets.splice(bi, 1);
+          if (en.hp <= 0) killEnemy(en, e2);
+          break;
         }
       }
       if (hit) continue;
-      var pdx = e.x - player.x, pdy = e.y - player.y;
-      if (pdx * pdx + pdy * pdy < (e.r + player.r) * (e.r + player.r)) { boom(e.x, e.y, e.col, 18); enemies.splice(i, 1); playerHit(); }
+      if (boss && Math.abs(b.x - boss.g.position.x) < 3.3 && Math.abs(b.y - boss.g.position.y) < 1.3 && Math.abs(b.z - boss.g.position.z) < 2.0) {
+        boss.hp -= 2; scene.remove(b.mesh); bullets.splice(bi, 1);
+        burst(b.x, b.y, b.z, 0xfde047, 3);
+        if (boss.hp <= 0) killBoss();
+      }
     }
-
+    for (var eb = ebullets.length - 1; eb >= 0; eb--) {
+      var q = ebullets[eb];
+      q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; q.life--;
+      q.mesh.position.set(q.x, q.y, q.z);
+      if (q.life <= 0 || (Math.abs(q.x - px) < 0.9 && Math.abs(q.y - py) < 0.9 && Math.abs(q.z) < 1.5)) {
+        if (Math.abs(q.x - px) < 0.9 && Math.abs(q.y - py) < 0.9 && Math.abs(q.z) < 1.5) hitPlayer();
+        scene.remove(q.mesh); ebullets.splice(eb, 1);
+      }
+    }
     if (boss) {
-      if (!boss.entered) { boss.y += 2.4; if (boss.y >= 90) boss.entered = true; }
-      else {
-        boss.phase += .02; boss.x = VW / 2 + Math.sin(boss.phase) * (VW / 2 - 90);
-        boss.fire--;
-        if (boss.fire <= 0) {
-          var base = Math.atan2(player.y - boss.y, player.x - boss.x);
-          var shots = 3 + Math.floor(level / 3);
-          for (var s = 0; s < shots; s++) {
-            var a = base + (s - (shots - 1) / 2) * .22;
-            ebullets.push({ x: boss.x, y: boss.y + 20, vx: Math.cos(a) * 4.2, vy: Math.sin(a) * 4.2, r: 7, col: boss.col });
-          }
-          boss.fire = Math.max(42, 90 - level * 4);
-          C.sfx(200, .12, 'sawtooth', .04, 80);
-        }
-      }
-      for (var j = bullets.length - 1; j >= 0; j--) {
-        var b = bullets[j], dx = b.x - boss.x, dy = b.y - boss.y;
-        if (dx * dx + dy * dy < (boss.r + 6) * (boss.r + 6)) {
-          bullets.splice(j, 1); boss.hp--; boom(b.x, b.y, boss.col, 3);
-          if (boss.hp <= 0) { killBoss(); break; }
-        }
-      }
-      if (boss) {
-        var dx2 = boss.x - player.x, dy2 = boss.y - player.y;
-        if (dx2 * dx2 + dy2 * dy2 < (boss.r + player.r - 8) * (boss.r + player.r - 8)) playerHit();
-      }
+      boss.t += 0.02; boss.x = Math.sin(boss.t) * 4.5;
+      boss.g.position.set(boss.x, Math.sin(boss.t * 1.7) * 0.6, -32);
+      boss.g.rotation.z = Math.sin(boss.t) * 0.08;
+      boss.fire--;
+      if (boss.fire <= 0 && state === 'play') { bossShoot(boss.x - 2.4, 0); bossShoot(boss.x + 2.4, 0); boss.fire = 55; }
     }
-
-    for (var i = ebullets.length - 1; i >= 0; i--) {
-      var eb = ebullets[i]; eb.x += eb.vx; eb.y += eb.vy;
-      var dx = eb.x - player.x, dy = eb.y - player.y;
-      if (dx * dx + dy * dy < (player.r + eb.r) * (player.r + eb.r)) { ebullets.splice(i, 1); playerHit(); continue; }
-      if (eb.y > VH + 20 || eb.y < -30 || eb.x < -20 || eb.x > VW + 20) ebullets.splice(i, 1);
+    for (var pi = particles.length - 1; pi >= 0; pi--) {
+      var p2 = particles[pi];
+      p2.x += p2.vx * dt; p2.y += p2.vy * dt; p2.z += p2.vz * dt; p2.life--;
+      p2.mesh.position.set(p2.x, p2.y, p2.z); p2.mesh.scale.setScalar(Math.max(0.01, p2.life / p2.max));
+      if (p2.life <= 0) { scene.remove(p2.mesh); particles.splice(pi, 1); }
     }
-    if (comboTimer > 0) { comboTimer--; if (comboTimer === 0 && combo > 0) { combo = 0; } }
-    updateParticles();
-  }
-  function updateParticles() {
-    for (var i = particles.length - 1; i >= 0; i--) {
-      var p = particles[i]; p.x += p.vx; p.y += p.vy; p.vx *= .97; p.vy *= .97; p.life -= p.dec;
-      if (p.life <= 0) particles.splice(i, 1);
-    }
+    var pos2 = stars.geometry.attributes.position.array;
+    for (var sj = 2; sj < pos2.length; sj += 3) { pos2[sj] += 0.7; if (pos2[sj] > 20) pos2[sj] = -140; }
+    stars.geometry.attributes.position.needsUpdate = true;
+    grid.position.z = (grid.position.z + dt * 14) % 5;
+    camera.position.set(shake ? rnd(-0.15, 0.15) : 0, 2.6 + (shake ? rnd(-0.1, 0.1) : 0), 15);
+    camera.lookAt(0, 0, -20);
+    if (messageT > 0) messageT--;
+    if (shake > 0) shake -= 0.6;
+    checkClear();
   }
 
-  function draw(ctx) {
-    C.begin();
-    var L = LEVELS[level - 1];
-    var g = ctx.createLinearGradient(0, 0, 0, VH);
-    g.addColorStop(0, '#0a1040'); g.addColorStop(.6, '#080a24'); g.addColorStop(1, '#05060f');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
-    for (var i = 0; i < stars.length; i++) { var s = stars[i]; ctx.globalAlpha = s.h; ctx.fillStyle = '#cfe0ff'; ctx.fillRect(s.x, s.y, s.s, s.s); }
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = 'rgba(56,189,248,.05)'; ctx.lineWidth = 1;
-    for (var x = 0; x < VW; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, VH); ctx.stroke(); }
-    for (var y = 0; y < VH; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(VW, y); ctx.stroke(); }
-
-    if (state === 'play' || state === 'clear') {
-      for (var i = 0; i < particles.length; i++) { var p = particles[i]; ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.col; ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size); }
-      ctx.globalAlpha = 1;
-      for (var i = 0; i < bullets.length; i++) { var b = bullets[i]; ctx.shadowColor = '#67e8f9'; ctx.shadowBlur = 10; ctx.fillStyle = '#a5f3fc'; ctx.fillRect(b.x - 2, b.y - 12, 4, 18); ctx.shadowBlur = 0; }
-      for (var i = 0; i < ebullets.length; i++) { var eb = ebullets[i]; ctx.shadowColor = eb.col || '#f472b6'; ctx.shadowBlur = 12; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0; }
-      for (var i = 0; i < enemies.length; i++) drawEnemy(ctx, enemies[i]);
-      if (boss) drawBoss(ctx, boss, L);
-      if (player) drawPlayer(ctx, player);
+  function drawHUD(ctx) {
+    C.text('霓虹突袭 3D', 20, 30, 22, '#e8f0ff', 'left', '900');
+    C.text('第 ' + level + '/10 关', 20, 56, 14, '#8ab4ff', 'left', '700');
+    C.panel(C.VW / 2 - 100, 14, 200, 36, 'rgba(8,12,30,.65)', 'rgba(140,180,255,.4)');
+    C.text('SCORE ' + score, C.VW / 2, 32, 17, '#fbbf24', 'center', '800');
+    C.text(new Array(Math.max(0, lives) + 1).join('♥ '), C.VW - 20, 30, 20, '#fb7185', 'right', '800');
+    best = C.save.getBest('neon');
+    if (LEVELS[level - 1].boss) {
+      if (boss) { C.progressBar(C.VW / 2 - 180, 60, 360, 10, boss.hp / boss.maxhp, '#f43f5e'); C.text('母舰核心', C.VW / 2, 82, 13, '#fecdd3', 'center', '700'); }
+    } else {
+      C.progressBar(20, 74, 180, 8, killed / quota, '#22d3ee');
+      C.text('击落 ' + killed + '/' + quota, 20, 92, 12, '#9fd8ff', 'left', '700');
     }
-
-    // HUD
-    C.text('关卡 ' + level + '/10', 18, 24, 20, '#e8f0ff', 'left', '900');
-    C.text(L.name, 18, 50, 13, L.col, 'left', '700');
-    C.text('得分 ' + score, VW - 18, 24, 20, '#22d3ee', 'right', '900');
-    C.text('生命 ' + hearts(lives), VW - 18, 50, 16, '#f472b6', 'right', '800');
-    if (combo >= 3) C.text('COMBO x' + combo, VW / 2, 26, 18, '#fbbf24', 'center', '900');
-    if (state === 'play' || state === 'clear') {
-      C.text(boss ? 'BOSS 战' : ('击落 ' + Math.min(killed, quota) + '/' + quota), VW / 2, 66, 14, boss ? '#f87171' : '#9fb2d4', 'center', '800');
-      C.progressBar(VW / 2 - 120, 78, 240, 7, boss ? (1 - boss.hp / boss.maxhp) : (killed / quota), boss ? '#f87171' : '#22d3ee');
+    if (C.button(C.VW - 92, 46, 72, 34, '返回', { size: 13, fill: 'rgba(120,120,150,.25)', border: 'rgba(180,190,220,.5)' })) { C.sfx(300, 0.08); App.go('hub'); return; }
+    ctx.save();
+    if (state === 'brief') {
+      C.panel(C.VW / 2 - 230, C.VH / 2 - 110, 460, 220, 'rgba(8,12,34,.9)', '#22d3ee', 2);
+      C.text('第 ' + level + ' 关', C.VW / 2, C.VH / 2 - 70, 22, '#7dd3fc', 'center', '800');
+      C.text(LEVELS[level - 1].name, C.VW / 2, C.VH / 2 - 30, 34, '#eaf2ff', 'center', '900');
+      var d = LEVELS[level - 1].boss ? '最终任务：击毁敌方母舰核心' : ('任务目标：击落 ' + quota + ' 架敌机');
+      C.text(d, C.VW / 2, C.VH / 2 + 12, 16, '#b8c8e8', 'center', '600');
+      if (C.button(C.VW / 2 - 100, C.VH / 2 + 44, 200, 48, '开始任务', { key: 'enter', fill: 'rgba(56,189,248,.3)' })) { C.unlockAudio(); startLevel(); }
+    } else if (state === 'clear') {
+      C.panel(C.VW / 2 - 200, C.VH / 2 - 90, 400, 180, 'rgba(8,20,40,.92)', '#34d399', 2);
+      C.text('★ 关卡完成 ★', C.VW / 2, C.VH / 2 - 45, 30, '#6ee7b7', 'center', '900');
+      C.text('当前得分 ' + score, C.VW / 2, C.VH / 2 - 5, 17, '#eaf2ff', 'center', '700');
+      if (C.button(C.VW / 2 - 100, C.VH / 2 + 30, 200, 46, '进入下一关', { key: 'enter', fill: 'rgba(52,211,153,.25)', border: '#34d399' })) {
+        if (level >= 10) { state = 'win'; C.save.set('prog_neon', 10); } else { level++; state = 'brief'; }
+      }
+    } else if (state === 'win') {
+      C.panel(C.VW / 2 - 250, C.VH / 2 - 120, 500, 240, 'rgba(8,20,40,.94)', '#fbbf24', 3);
+      C.text('★ 通关！母舰已被击毁 ★', C.VW / 2, C.VH / 2 - 75, 28, '#fde047', 'center', '900');
+      C.text('你完成了全部 10 关，银河重归宁静', C.VW / 2, C.VH / 2 - 30, 16, '#eaf2ff', 'center', '600');
+      C.text('最终得分 ' + score + '   最高分 ' + best, C.VW / 2, C.VH / 2 + 6, 17, '#fbbf24', 'center', '800');
+      if (C.button(C.VW / 2 - 100, C.VH / 2 + 46, 200, 46, '返回游戏厅', { fill: 'rgba(251,191,36,.25)', border: '#fbbf24' })) App.go('hub');
+    } else if (state === 'over') {
+      C.panel(C.VW / 2 - 200, C.VH / 2 - 90, 400, 180, 'rgba(40,8,20,.92)', '#fb7185', 2);
+      C.text('任务失败', C.VW / 2, C.VH / 2 - 45, 30, '#fb7185', 'center', '900');
+      C.text('得分 ' + score + ' · 到达第 ' + level + ' 关', C.VW / 2, C.VH / 2 - 5, 16, '#eaf2ff', 'center', '600');
+      if (C.button(C.VW / 2 - 100, C.VH / 2 + 30, 200, 46, '重新挑战', { fill: 'rgba(251,113,133,.3)', border: '#fb7185' })) { lives = 3; score = 0; level = 1; state = 'brief'; }
     }
-    if (paused && state === 'play') {
-      ctx.fillStyle = 'rgba(5,6,15,.62)'; ctx.fillRect(0, 0, VW, VH);
-      C.text('已暂停', VW / 2, VH / 2 - 10, 44, '#e8f0ff', 'center', '900');
-      if (C.button(VW / 2 - 80, VH / 2 + 30, 160, 46, '继续', {})) paused = false;
-      if (C.button(VW / 2 - 80, VH / 2 + 88, 160, 42, '返回大厅', { fill: 'rgba(148,163,184,.15)', border: '#64748b', size: 17 })) App.back();
-    }
-
-    if (state === 'brief') drawBrief(ctx, L);
-    else if (state === 'clear') drawClear(ctx, L);
-    else if (state === 'over') drawOver(ctx);
-    else if (state === 'win') drawWin(ctx);
-
-    if (state === 'play' && C.keyPress('p')) paused = !paused;
-  }
-
-  function hearts(n) { var s = ''; for (var i = 0; i < 3; i++) s += i < n ? '♥' : '♡'; return s; }
-  function drawEnemy(ctx, e) {
-    ctx.save(); ctx.translate(e.x, e.y); ctx.shadowColor = e.col; ctx.shadowBlur = 14;
-    ctx.fillStyle = e.col; ctx.beginPath();
-    if (e.type === 'tank') ctx.rect(-e.r, -e.r * .7, e.r * 2, e.r * 1.4);
-    else if (e.type === 'zig') { ctx.moveTo(0, -e.r); ctx.lineTo(e.r, 0); ctx.lineTo(0, e.r); ctx.lineTo(-e.r, 0); ctx.closePath(); }
-    else { ctx.moveTo(0, e.r); ctx.lineTo(e.r, -e.r); ctx.lineTo(-e.r, -e.r); ctx.closePath(); }
-    ctx.fill(); ctx.shadowBlur = 0;
-    ctx.fillStyle = '#08101f'; ctx.fillRect(-7, -4, 14, 8);
-    if (e.hp < e.maxhp) { ctx.fillStyle = '#ffffff44'; ctx.fillRect(-e.r, -e.r - 9, e.r * 2, 4); ctx.fillStyle = '#f87171'; ctx.fillRect(-e.r, -e.r - 9, e.r * 2 * (e.hp / e.maxhp), 4); }
+    if (messageT > 0 && state === 'play') { ctx.globalAlpha = Math.min(1, messageT / 30); C.text(message, C.VW / 2, 118, 15, '#cfe6ff', 'center', '700'); }
     ctx.restore();
   }
-  function drawBoss(ctx, b, L) {
-    ctx.save(); ctx.translate(b.x, b.y);
-    ctx.shadowColor = b.col; ctx.shadowBlur = 30; ctx.fillStyle = b.col;
-    ctx.beginPath();
-    ctx.moveTo(0, -b.r); ctx.lineTo(b.r, -b.r * .2); ctx.lineTo(b.r * .7, b.r); ctx.lineTo(-b.r * .7, b.r); ctx.lineTo(-b.r, -b.r * .2); ctx.closePath(); ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#0a0f22'; ctx.fillRect(-30, -14, 60, 20);
-    ctx.fillStyle = '#f43f5e'; ctx.fillRect(-22, -8, 44, 8);
-    ctx.fillStyle = '#fff'; ctx.fillRect(-24, -42, 48, 5);
-    ctx.fillStyle = b.col; ctx.fillRect(-24, -42, 48 * (b.hp / b.maxhp), 5);
-    ctx.restore();
-    C.text('母舰守卫', b.x, b.y - 58, 13, '#f87171', 'center', '800');
-  }
-  function drawPlayer(ctx, p) {
-    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.tilt);
-    if (p.inv > 0 && Math.floor(frame / 4) % 2 === 0) ctx.globalAlpha = .4;
-    ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 20; ctx.fillStyle = '#38bdf8';
-    ctx.beginPath(); ctx.moveTo(0, -24); ctx.lineTo(16, 18); ctx.lineTo(0, 9); ctx.lineTo(-16, 18); ctx.closePath(); ctx.fill();
-    ctx.shadowBlur = 0; ctx.fillStyle = '#e0f2fe'; ctx.fillRect(-4, -10, 8, 12);
-    var flame = 10 + Math.random() * 8; ctx.fillStyle = '#fb923c'; ctx.beginPath(); ctx.moveTo(-7, 16); ctx.lineTo(0, 16 + flame); ctx.lineTo(7, 16); ctx.closePath(); ctx.fill();
-    ctx.restore();
-  }
-  function overlay(ctx) { ctx.fillStyle = 'rgba(4,6,18,.86)'; ctx.fillRect(0, 0, VW, VH); }
-  function drawBrief(ctx, L) {
-    overlay(ctx);
-    C.text('第 ' + level + ' 关', VW / 2, 150, 30, '#8fa3c8', 'center', '800');
-    C.text(L.name, VW / 2, 205, 54, L.col, 'center', '900');
-    C.text(L.en, VW / 2, 246, 16, '#64748b', 'center', '700');
-    C.text('击落 ' + L.quota + ' 架敌机 → 击败母舰守卫', VW / 2, 300, 18, '#cfe0ff', 'center', '700');
-    C.text('拖动 / A D 移动 · 自动开火 · P 暂停', VW / 2, 334, 14, '#7b8db3', 'center', '600');
-    if (C.button(VW / 2 - 100, 380, 200, 54, '开始任务', {})) beginLevel();
-    if (C.button(VW / 2 - 80, 450, 160, 38, '返回大厅', { fill: 'rgba(148,163,184,.14)', border: '#64748b', size: 16 })) App.back();
-  }
-  function drawClear(ctx, L) {
-    overlay(ctx);
-    C.text('关卡完成', VW / 2, 190, 48, '#34d399', 'center', '900');
-    C.text('第 ' + level + ' 关 ' + L.name + ' 已肃清', VW / 2, 244, 18, '#cfe0ff', 'center', '700');
-    C.text('当前得分 ' + score, VW / 2, 284, 20, '#22d3ee', 'center', '800');
-    if (C.button(VW / 2 - 100, 330, 200, 54, level >= 10 ? '查看结局' : '进入下一关', {})) advance();
-  }
-  function drawOver(ctx) {
-    overlay(ctx);
-    C.text('任务失败', VW / 2, 190, 48, '#f87171', 'center', '900');
-    C.text('得分 ' + score + ' · 第 ' + level + ' 关', VW / 2, 244, 18, '#cfe0ff', 'center', '700');
-    if (C.button(VW / 2 - 100, 300, 200, 52, '重试本关', {})) beginLevel();
-    if (C.button(VW / 2 - 80, 366, 160, 40, '返回大厅', { fill: 'rgba(148,163,184,.14)', border: '#64748b', size: 16 })) App.back();
-  }
-  function drawWin(ctx) {
-    overlay(ctx);
-    var pulse = .5 + .5 * Math.sin(frame * .06);
-    C.text('★ 通关 ★', VW / 2, 150, 56, '#fbbf24', 'center', '900');
-    C.text('母舰核心已摧毁，银河重归宁静', VW / 2, 210, 20, '#e8f0ff', 'center', '700');
-    C.text('最终得分 ' + score, VW / 2, 258, 26, '#22d3ee', 'center', '900');
-    C.text('最佳记录 ' + C.save.getBest('neon'), VW / 2, 296, 16, '#8fa3c8', 'center', '700');
-    ctx.globalAlpha = pulse;
-    C.text('10 / 10 关卡全部完成', VW / 2, 340, 18, '#34d399', 'center', '800');
-    ctx.globalAlpha = 1;
-    if (C.button(VW / 2 - 100, 380, 200, 52, '返回大厅', {})) App.back();
+
+  function bindTouch() {
+    var cv = C.canvas;
+    if (cv._neonTouchBound) return; cv._neonTouchBound = true;
+    cv.addEventListener('touchstart', function (e) {
+      if (state !== 'play') return;
+      var tt = e.changedTouches[0], L = C.toLogic(tt.clientX, tt.clientY);
+      touchActive = true; touchPx = C.clamp((L.x - C.VW / 2) / (C.VW / 2) * 8.5, -8.5, 8.5);
+      touchPy = C.clamp(-(L.y - C.VH / 2) / (C.VH / 2) * 4.5, -4.5, 4.5);
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+    cv.addEventListener('touchmove', function (e) {
+      if (!touchActive) return;
+      var tt = e.changedTouches[0], L = C.toLogic(tt.clientX, tt.clientY);
+      touchPx = C.clamp((L.x - C.VW / 2) / (C.VW / 2) * 8.5, -8.5, 8.5);
+      touchPy = C.clamp(-(L.y - C.VH / 2) / (C.VH / 2) * 4.5, -4.5, 4.5);
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+    function end(e) { touchActive = false; if (e.cancelable) e.preventDefault(); }
+    cv.addEventListener('touchend', end, { passive: false }); cv.addEventListener('touchcancel', end, { passive: false });
   }
 
-  // pointer move
-  function onMove(e) {
-    if (state !== 'play') return;
-    var t = (e.touches && e.touches[0]) || e;
-    if (t && typeof t.clientX === 'number') pointerX = C.toLogic(t.clientX, t.clientY).x;
-  }
-
-  App.register('neon', function () {
+  global.App.register('neon', function () {
     return {
       enter: function () {
-        initArrays(); resetStars();
-        level = 1; score = 0; lives = 3; state = 'brief'; frame = 0; paused = false;
-        var cv = C.canvas;
-        cv.ontouchstart = function (e) { onMove(e); if (e.cancelable) e.preventDefault(); };
-        cv.ontouchmove = function (e) { onMove(e); if (e.cancelable) e.preventDefault(); };
-        cv.ontouchend = function () { pointerX = null; };
-        cv.onmousedown = onMove;
-        cv.onmousemove = function (e) { if (C.input.pointer.down) onMove(e); };
-        cv.onmouseup = function () { pointerX = null; };
-        installTest();
+        if (!scene) initScene();
+        C.set3D(true);
+        state = 'brief'; level = 1; lives = 3; killed = 0; score = 0; frame = 0; shake = 0;
+        px = 0; py = 0; message = ''; messageT = 0; quota = LEVELS[0].quota;
+        clearEntities(); applyLevelLook();
+        bindTouch(); installTest();
       },
-      exit: function () {
-        var cv = C.canvas;
-        cv.ontouchstart = cv.ontouchmove = cv.ontouchend = cv.onmousedown = cv.onmousemove = cv.onmouseup = null;
-      },
+      exit: function () { global.__NEON = null; },
       update: update,
-      draw: draw
+      draw: function (ctx) { if (!scene) return; C.render3D(scene, camera); C.beginHUD(); drawHUD(ctx); }
     };
   });
 
   function installTest() {
-    window.__NEON = {
+    global.__NEON = {
       ready: true,
-      snap: function () { return { state: state, level: level, lives: lives, killed: killed, quota: quota, bossHp: boss ? boss.hp : 0, score: score, px: player ? Math.round(player.x) : -1 }; },
-      start: function () { if (state === 'brief') beginLevel(); },
-      clearQuota: function () { killed = quota; },
-      spawnBoss: function () { if (!boss) spawnBoss(); },
-      killBoss: function () { if (boss) { boss.hp = 1; var saved = boss; boss = null; boom(saved.x, saved.y, saved.col, 20); state = 'clear'; } },
-      next: function () { if (state === 'clear') advance(); },
-      die: function () { lives = 1; playerHit(); playerHit(); }
+      snap: function () { return { state: state, level: level, lives: lives, killed: killed, quota: quota,
+        score: score, bossHp: boss ? boss.hp : 0, px: px, py: py, frame: frame, threeOK: !!renderer }; },
+      start: function () { startLevel(); },
+      clearQuota: function () { killed = quota; checkClear(); },
+      spawnBoss: function () { if (!boss) { boss = { g: makeBoss(), hp: 160, maxhp: 160, x: 0, t: 0, fire: 60 }; boss.g.position.set(0, 0, -32); scene.add(boss.g); } },
+      killBoss: function () { killBoss(); },
+      next: function () { if (level >= 10) { state = 'win'; C.save.set('prog_neon', 10); } else { level++; state = 'brief'; } },
+      setLevel: function (n) { level = C.clamp(n | 0, 1, 10); }
     };
   }
-})();
+})(window);
