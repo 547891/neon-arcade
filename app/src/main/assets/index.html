@@ -15,7 +15,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
 <canvas id="game"></canvas>
 <script src="core.js"></script>
 <script src="games/neon.js"></script>
-<script src="games/craft.js"></script>
+<script src="games/craft3d.js"></script>
 <script src="games/brick.js"></script>
 <script src="games/snake.js"></script>
 <script>
@@ -28,7 +28,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
   // ---- Hub scene ----
   var gameList = [
     { id: 'neon',  name: '霓虹突袭',   en: 'NEON STRIKE',   desc: '横版太空射击 · 10 关',  c1: '#22d3ee', c2: '#a78bfa', icon: 'ship' },
-    { id: 'craft', name: '方块纪元',   en: 'BLOCK REALM',   desc: '四维度沙盒冒险 · 10 关', c1: '#7ed957', c2: '#f5b642', icon: 'block' },
+    { id: 'craft', name: '方块纪元3D', en: 'BLOCK REALM 3D', desc: '第一人称体素沙盒 · 四维度', c1: '#7ed957', c2: '#f5b642', icon: 'block' },
     { id: 'brick', name: '幻彩打砖块', en: 'BRICK BREAKER', desc: '弹球消砖 · 10 关',      c1: '#f472b6', c2: '#fbbf24', icon: 'brick' },
     { id: 'snake', name: '霓虹贪吃蛇', en: 'NEON SNAKE',    desc: '经典吞噬 · 10 关',      c1: '#34d399', c2: '#22d3ee', icon: 'snake' }
   ];
@@ -66,7 +66,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
             App.go(gm.id);
           }
         }
-        C.text('点击游戏卡片开始 · 共 4 款游戏，每款 10 关', C.VW / 2, C.VH - 30, 14, '#5f7197', 'center', '600');
+        C.text('点击游戏卡片开始 · 方块纪元为 3D 开放沙盒，其余三款各 10 关', C.VW / 2, C.VH - 30, 14, '#5f7197', 'center', '600');
       }
     };
   });
