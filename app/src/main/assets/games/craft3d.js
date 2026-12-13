@@ -62,6 +62,7 @@
   var worlds = {}, portals = {}, dim = 'overworld', won = false;
   var world, mobs = [], drops = [], ebullets = [], particles = [];
   var cam = { x: 24.5, y: 8, z: 30.5, yaw: 0, pitch: -0.05 };
+  var PITCH_LIMIT = Math.PI / 2 - 0.015; // 允许看向接近正上/正下（约 89.1°），留极小余量避免万向节死锁
   var vel = { y: 0 }, onGround = false;
   var hp = 10, maxHp = 10, inv = {}, sel = B.DIRT, selIdx = 0, runes = [];
   var atkCd = 0, hurtCd = 0, digAnim = 0, placeAnim = 0, frame = 0;
@@ -719,8 +720,8 @@
           if (len > max) { ddx = ddx / len * max; ddy = ddy / len * max; }
           joy.dx = ddx / max; joy.dy = ddy / max;
         } else if (rec.role === 'look' && tt.identifier === look.id) {
-          cam.yaw += (L.x - look.lx) * 0.006;
-          cam.pitch = clamp(cam.pitch - (L.y - look.ly) * 0.005, -1.25, 1.25);
+          cam.yaw -= (L.x - look.lx) * 0.006;
+          cam.pitch = clamp(cam.pitch - (L.y - look.ly) * 0.005, -PITCH_LIMIT, PITCH_LIMIT);
           look.lx = L.x; look.ly = L.y;
         }
       }
@@ -966,10 +967,11 @@
         if (digAnim > 0) digAnim -= 0.06; if (placeAnim > 0) placeAnim -= 0.06;
         if (messageT > 0) messageT--;
         if (shake > 0) shake -= 0.5;
-        if (C.keyDown('arrowleft')) cam.yaw -= 0.04;
-        if (C.keyDown('arrowright')) cam.yaw += 0.04;
-        if (C.keyDown('arrowup')) cam.pitch = clamp(cam.pitch - 0.035, -1.25, 1.25);
-        if (C.keyDown('arrowdown')) cam.pitch = clamp(cam.pitch + 0.035, -1.25, 1.25);
+        // 标准 FPS 手感：右键向右看(yaw-)、左键向左看(yaw+)、上键抬头(pitch+)、下键低头(pitch-)
+        if (C.keyDown('arrowleft')) cam.yaw += 0.04;
+        if (C.keyDown('arrowright')) cam.yaw -= 0.04;
+        if (C.keyDown('arrowup')) cam.pitch = clamp(cam.pitch + 0.035, -PITCH_LIMIT, PITCH_LIMIT);
+        if (C.keyDown('arrowdown')) cam.pitch = clamp(cam.pitch - 0.035, -PITCH_LIMIT, PITCH_LIMIT);
         updatePlayer(dt);
         updateMobs(dt);
         updateParticles(dt);
