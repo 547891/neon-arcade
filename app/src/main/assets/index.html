@@ -3,26 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>霓虹游戏厅 · ARENA 3D</title>
+<title>霓虹游戏厅 · ARENA</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060f;
   font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 canvas{display:block;position:absolute;left:0;top:0;width:100vw;height:100vh}
-#gl{z-index:1}
-#game{z-index:2}
 #fatal{display:none;position:absolute;z-index:9;inset:0;align-items:center;justify-content:center;
   color:#cfe0ff;font-size:18px;text-align:center;padding:40px;line-height:1.7}
 </style>
 </head>
 <body>
-<canvas id="gl"></canvas>
 <canvas id="game"></canvas>
 <div id="fatal"></div>
-<script src="lib/three.min.js"></script>
 <script src="core.js"></script>
 <script src="games/neon.js"></script>
-<script src="games/craft3d.js"></script>
 <script src="games/brick.js"></script>
 <script src="games/snake.js"></script>
 <script>
@@ -30,102 +25,114 @@ canvas{display:block;position:absolute;left:0;top:0;width:100vw;height:100vh}
   'use strict';
   var C = Core;
   C.init(document.getElementById('game'));
-  if (!window.THREE) {
-    var f = document.getElementById('fatal');
-    f.style.display = 'flex';
-    f.textContent = '3D 引擎加载失败，请重新安装本应用。';
-    return;
-  }
-  C.initGL(document.getElementById('gl'));
   C.initInput();
 
   var gameList = [
-    { id: 'neon',  name: '霓虹突袭',   en: 'NEON STRIKE 3D',  desc: '3D 太空射击 · 10 关',   c1: '#22d3ee', c2: '#a78bfa', icon: 'ship' },
-    { id: 'craft', name: '方块纪元',   en: 'BLOCK REALM 3D',  desc: '第一人称体素沙盒 · 四维度', c1: '#7ed957', c2: '#f5b642', icon: 'block' },
-    { id: 'brick', name: '幻彩打砖块', en: 'BRICK BREAKER 3D', desc: '3D 弹球消砖 · 10 关',   c1: '#f472b6', c2: '#fbbf24', icon: 'brick' },
-    { id: 'snake', name: '霓虹贪吃蛇', en: 'NEON SNAKE 3D',   desc: '3D 吞噬 · 10 关',       c1: '#34d399', c2: '#22d3ee', icon: 'snake' }
+    { id: 'neon',  name: '霓虹突袭',   en: 'NEON STRIKE',  desc: '太空射击 · 10 关 + BOSS', c1: '#22d3ee', c2: '#a78bfa', icon: 'ship' },
+    { id: 'brick', name: '幻彩打砖块', en: 'BRICK BREAKER',desc: '弹球消砖 · 10 关',       c1: '#f472b6', c2: '#fbbf24', icon: 'brick' },
+    { id: 'snake', name: '霓虹贪吃蛇', en: 'NEON SNAKE',   desc: '吞噬成长 · 10 关',        c1: '#34d399', c2: '#22d3ee', icon: 'snake' }
   ];
   var stars = [];
-  for (var i = 0; i < 110; i++) stars.push({ x: Math.random() * C.VW, y: Math.random() * C.VH, s: Math.random() * 2 + .5, v: Math.random() * .5 + .15, h: Math.random() * .5 + .3 });
+  for (var i = 0; i < 130; i++) stars.push({ x: Math.random() * C.VW, y: Math.random() * C.VH, s: Math.random() * 2 + .5, v: Math.random() * .5 + .15, h: Math.random() * .5 + .3, tw: Math.random() * 6.28 });
   var t = 0;
 
   App.register('hub', function () {
     return {
-      enter: function () { t = 0; C.set3D(false); },
+      enter: function () { t = 0; },
       exit: function () {},
       update: function () {
         t++;
-        for (var i = 0; i < stars.length; i++) { var s = stars[i]; s.y += s.v; if (s.y > C.VH) { s.y = -3; s.x = Math.random() * C.VW; } }
+        for (var i = 0; i < stars.length; i++) { var s = stars[i]; s.y += s.v; s.tw += .05; if (s.y > C.VH) { s.y = -3; s.x = Math.random() * C.VW; } }
       },
       draw: function (ctx) {
         C.begin();
-        var g = ctx.createLinearGradient(0, 0, 0, C.VH);
-        g.addColorStop(0, '#0a1230'); g.addColorStop(.55, '#080b20'); g.addColorStop(1, '#05060f');
+        var g = ctx.createLinearGradient(0, 0, C.VW, C.VH);
+        g.addColorStop(0, '#0b1436'); g.addColorStop(.5, '#0a0c22'); g.addColorStop(1, '#05060f');
         ctx.fillStyle = g; ctx.fillRect(0, 0, C.VW, C.VH);
-        for (var i = 0; i < stars.length; i++) { var s = stars[i]; ctx.globalAlpha = s.h; ctx.fillStyle = '#cfe0ff'; ctx.fillRect(s.x, s.y, s.s, s.s); }
+        // 顶部光晕
+        var halo = ctx.createRadialGradient(C.VW/2, 40, 10, C.VW/2, 40, 420);
+        halo.addColorStop(0, 'rgba(56,189,248,.16)'); halo.addColorStop(1, 'rgba(56,189,248,0)');
+        ctx.fillStyle = halo; ctx.fillRect(0, 0, C.VW, 400);
+        // 星空
+        for (var i = 0; i < stars.length; i++) { var s = stars[i]; ctx.globalAlpha = s.h * (.7 + .3*Math.sin(s.tw)); ctx.fillStyle = '#dbeafe'; ctx.fillRect(s.x, s.y, s.s, s.s); }
         ctx.globalAlpha = 1;
+        // 网格地平线
+        ctx.save(); ctx.strokeStyle = 'rgba(56,120,200,.12)'; ctx.lineWidth = 1;
+        var hy = C.VH - 130;
+        for (var gx = -8; gx <= 8; gx++) { ctx.beginPath(); ctx.moveTo(C.VW/2 + gx*40, C.VH); ctx.lineTo(C.VW/2 + gx*260, hy); ctx.stroke(); }
+        for (var gy = 1; gy <= 8; gy++) { var yy = hy + (C.VH-hy)*(gy/8)*(gy/8); ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(C.VW, yy); ctx.stroke(); }
+        ctx.restore();
 
-        C.text('霓虹游戏厅', C.VW / 2, 68, 50, '#e8f0ff', 'center', '900');
-        C.text('A R E N A  3 D   ·   真 三 维 精 致 建 模   ·   全 部 可 通 关', C.VW / 2, 110, 15, '#8fa3c8', 'center', '700');
+        C.text('霓虹游戏厅', C.VW / 2, 66, 54, '#eaf2ff', 'center', '900');
+        C.text('A R E N A', C.VW / 2, 104, 16, '#38bdf8', 'center', '800');
+        C.text('三款精选 2D 小游戏 · 关关可通 · 手机电脑都能玩', C.VW / 2, 132, 14, '#93a5c8', 'center', '600');
 
-        var cw = 400, ch = 150, gy = 150;
+        var cw = 250, ch = 250, gap = 40;
+        var totalW = gameList.length*cw + (gameList.length-1)*gap;
+        var sx = (C.VW - totalW)/2, y0 = 170;
         for (var k = 0; k < gameList.length; k++) {
           var gm = gameList[k];
-          var col = k % 2, row = Math.floor(k / 2);
-          var x = 90 + col * (cw + 40), y = gy + row * (ch + 26);
-          var bob = Math.sin(t * .03 + k) * 3;
-          drawCard(gm, x, y + bob, cw, ch);
-          if (C.hit(x, y, cw, ch, true) || (k === 0 && C.keyPress('enter'))) {
+          var x = sx + k*(cw+gap);
+          var bob = Math.sin(t*.028 + k*1.3)*4;
+          drawCard(gm, x, y0+bob, cw, ch);
+          if (C.hit(x, y0, cw, ch, true) || (k === 0 && C.keyPress('enter'))) {
             C.unlockAudio(); C.sfx(520, .12, 'triangle', .06, 260);
             App.go(gm.id);
           }
         }
-        C.text('点击卡片进入 · 四款游戏均为真 3D 建模 · 方块纪元为开放沙盒', C.VW / 2, C.VH - 26, 14, '#5f7197', 'center', '600');
+        C.text('点击卡片进入 · 方向键/WASD 或触屏操作', C.VW / 2, C.VH - 22, 13, '#64769b', 'center', '600');
       }
     };
   });
 
   function drawCard(gm, x, y, w, h) {
-    var pulse = .5 + .5 * Math.sin(t * .04);
-    C.ctx.save();
-    C.roundRect(x, y, w, h, 20, 'rgba(12,20,48,.92)', gm.c1, 2 + pulse);
-    C.roundRect(x + 18, y + 22, 100, 100, 16, 'rgba(255,255,255,.05)', gm.c2, 1.5);
-    drawIcon(gm.icon, x + 68, y + 72, gm.c1, gm.c2);
-    C.text(gm.name, x + 138, y + 44, 28, '#eef4ff', 'left', '900');
-    C.text(gm.en, x + 139, y + 74, 12, gm.c1, 'left', '800');
-    C.text(gm.desc, x + 138, y + 104, 15, '#9fb2d4', 'left', '600');
+    var ctx = C.ctx, pulse = .5 + .5*Math.sin(t*.05 + gm.c1.length);
+    ctx.save();
+    // 卡片底 + 霓虹描边
+    ctx.shadowColor = gm.c1; ctx.shadowBlur = 18 + pulse*10;
+    C.roundRect(x, y, w, h, 22, 'rgba(11,18,42,.94)', gm.c1, 2 + pulse);
+    ctx.shadowBlur = 0;
+    // 顶部渐变条
+    var gg = ctx.createLinearGradient(x, y, x+w, y);
+    gg.addColorStop(0, gm.c1); gg.addColorStop(1, gm.c2);
+    ctx.globalAlpha = .85; ctx.fillStyle = gg;
+    ctx.beginPath(); ctx.roundRect(x+2, y+2, w-4, 5, 3); ctx.fill(); ctx.globalAlpha = 1;
+    // 图标框
+    C.roundRect(x+w/2-58, y+30, 116, 108, 18, 'rgba(255,255,255,.04)', gm.c2, 1.5);
+    drawIcon(gm.icon, x+w/2, y+84, gm.c1, gm.c2);
+    // 名称/英文/描述
+    C.text(gm.name, x+w/2, y+168, 26, '#eef4ff', 'center', '900');
+    C.text(gm.en, x+w/2, y+192, 12, gm.c1, 'center', '800');
+    C.text(gm.desc, x+w/2, y+214, 13, '#9fb2d4', 'center', '600');
     var pr = parseInt(C.save.get('prog_' + gm.id, '0'), 10) || 0;
     var label = pr >= 10 ? '已通关 ★' : (pr > 0 ? '进度 ' + pr + '/10' : '未开始');
-    C.text(label, x + 138, y + 130, 13, pr >= 10 ? '#fbbf24' : '#64748b', 'left', '700');
-    C.roundRect(x + w - 96, y + h - 40, 78, 28, 14, 'rgba(56,189,248,.18)', gm.c1, 1.5);
-    C.text('进入', x + w - 57, y + h - 26, 15, '#fff', 'center', '800');
-    C.ctx.restore();
+    C.roundRect(x+w/2-46, y+h-36, 92, 24, 12, pr>=10?'rgba(251,191,36,.18)':'rgba(56,189,248,.14)', pr>=10?'#fbbf24':gm.c1, 1.5);
+    C.text(label, x+w/2, y+h-20, 12, pr>=10?'#fbbf24':'#93c5fd', 'center', '700');
+    ctx.restore();
   }
 
   function drawIcon(kind, cx, cy, c1, c2) {
     var ctx = C.ctx;
     ctx.save(); ctx.translate(cx, cy);
-    ctx.shadowColor = c1; ctx.shadowBlur = 14;
+    ctx.shadowColor = c1; ctx.shadowBlur = 16;
     ctx.fillStyle = c1; ctx.strokeStyle = c2; ctx.lineWidth = 2;
     if (kind === 'ship') {
-      ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(18, 20); ctx.lineTo(0, 10); ctx.lineTo(-18, 20); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#e0f2fe'; ctx.fillRect(-4, -8, 8, 12);
-    } else if (kind === 'block') {
-      ctx.fillRect(-24, -24, 48, 48);
-      ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(-24, 0, 48, 24);
-      ctx.fillStyle = '#fff'; ctx.globalAlpha = .35; ctx.fillRect(-24, -24, 48, 8); ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.moveTo(0,-34); ctx.lineTo(24,26); ctx.lineTo(0,12); ctx.lineTo(-24,26); ctx.closePath(); ctx.fill();
+      ctx.shadowBlur=0; ctx.fillStyle='#e0f2fe'; ctx.fillRect(-5,-12,10,16);
+      ctx.fillStyle=c2; ctx.fillRect(-3,16,6,14);
     } else if (kind === 'brick') {
-      for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) { ctx.fillStyle = (r + c) % 2 ? c1 : c2; ctx.fillRect(-27 + c * 18, -20 + r * 14, 16, 12); }
+      for (var r=0;r<4;r++) for (var cc=0;cc<5;cc++) { ctx.fillStyle=(r+cc)%2?c1:c2; ctx.globalAlpha=.9; ctx.fillRect(-36+cc*15,-28+r*14,13,12); }
+      ctx.globalAlpha=1;
     } else if (kind === 'snake') {
-      for (var i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(-22 + i * 11, Math.sin(i) * 8, 9 - i, 0, 6.283); ctx.fill(); }
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(26, -2, 3, 0, 6.283); ctx.fill();
+      for (var i=0;i<6;i++) { ctx.beginPath(); ctx.arc(-30+i*11, Math.sin(i*.9)*10, 10-i*.9, 0, 6.283); ctx.fill(); }
+      ctx.shadowBlur=0; ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(30,-9,3.5,0,6.283); ctx.fill();
     }
     ctx.restore();
   }
 
   App.start('hub');
 
-  // Main loop（支持帧率上限设置）
+  // Main loop（支持帧率上限设置，纯 2D）
   var last = performance.now();
   function frame(now) {
     var raw = now - last;

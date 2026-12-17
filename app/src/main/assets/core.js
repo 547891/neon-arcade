@@ -1,4 +1,4 @@
-/* Arena core engine: canvas scaling, input, audio, storage, UI helpers, scene manager */
+/* Arena core engine (2D): canvas scaling, input, audio, storage, drawing helpers, scene manager */
 (function (global) {
   'use strict';
 
@@ -9,6 +9,7 @@
   function rand(a, b) { return a + Math.random() * (b - a); }
   function randi(a, b) { return Math.floor(rand(a, b + 1)); }
   function dist2(x1, y1, x2, y2) { var dx = x1 - x2, dy = y1 - y2; return dx * dx + dy * dy; }
+  function lerp(a, b, t) { return a + (b - a) * t; }
 
   // ---------- Storage ----------
   var save = {
@@ -46,44 +47,6 @@
   }
   function tone(freq, dur, vol) { sfx(freq, dur, 'sine', vol || 0.06); }
 
-  // ---------- WebGL 3D (Three.js) ----------
-  var glCanvas = null, renderer = null, threeOK = false, hudMode = false;
-  var glResizeCbs = [];
-  function initGL(cv) {
-    glCanvas = cv;
-    if (!global.THREE) { console.warn('THREE not loaded'); return; }
-    try {
-      renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: false, powerPreference: 'high-performance' });
-      renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
-      renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      if (THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
-      threeOK = true;
-    } catch (e) { console.error('WebGL init failed:', e && e.message); renderer = null; }
-    resizeGL();
-    global.addEventListener('resize', resizeGL);
-  }
-  function resizeGL() {
-    if (!renderer) return;
-    var w = global.innerWidth || 960, h = global.innerHeight || 540;
-    renderer.setSize(w, h, false);
-    for (var i = 0; i < glResizeCbs.length; i++) { try { glResizeCbs[i](w, h); } catch (e) {} }
-  }
-  function render3D(scene, camera) {
-    if (!renderer || !scene || !camera) return;
-    try { renderer.render(scene, camera); } catch (e) { console.error('render3D:', e && e.message); }
-  }
-  function set3D(on) {
-    hudMode = !!on;
-    if (glCanvas) glCanvas.style.display = on ? 'block' : 'none';
-  }
-  // 清透明底，仅重设变换 —— 用于 3D 场景之上的 HUD（露出底层 WebGL）
-  function beginHUD() {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(scale, 0, 0, scale, ox, oy);
-  }
-
   // ---------- Canvas / view ----------
   var canvas, ctx, scale = 1, ox = 0, oy = 0, dpr = 1;
   var resizeCbs = [];
@@ -118,7 +81,8 @@
   // ---------- Input ----------
   var input = {
     keys: {}, pressed: {},
-    pointer: { x: 0, y: 0, down: false, pressed: false, released: false }
+    pointer: { x: 0, y: 0, down: false, pressed: false, released: false },
+    touches: {}
   };
   function initInput() {
     global.addEventListener('keydown', function (e) {
@@ -168,6 +132,15 @@
     ctx.fillStyle = color || '#fff';
     ctx.fillText(str, x, y);
   }
+  function glowText(str, x, y, size, color, align, weight, glow, blur) {
+    ctx.save();
+    ctx.font = (weight || '800') + ' ' + size + 'px system-ui,-apple-system,"Microsoft YaHei",sans-serif';
+    ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = glow || color; ctx.shadowBlur = blur || 16;
+    ctx.fillStyle = color || '#fff';
+    ctx.fillText(str, x, y);
+    ctx.restore();
+  }
   function roundRect(x, y, w, h, r, fill, stroke, lw) {
     r = Math.min(r, w / 2, h / 2);
     ctx.beginPath();
@@ -183,70 +156,69 @@
   function panel(x, y, w, h, fill, stroke) {
     roundRect(x, y, w, h, 18, fill || 'rgba(8,14,34,.92)', stroke || 'rgba(120,170,255,.35)', 2);
   }
-  // Draw a button; returns true when tapped this frame
   function button(x, y, w, h, label, opts) {
     opts = opts || {};
     var hot = hit(x, y, w, h, true) || (opts.key && keyPress(opts.key));
     var hover = inRect(x, y, w, h) && input.pointer.down;
     var bg = hover ? (opts.activeFill || 'rgba(56,189,248,.42)') : (opts.fill || 'rgba(56,189,248,.2)');
     var bd = opts.border || '#38bdf8';
+    ctx.save();
+    ctx.shadowColor = bd; ctx.shadowBlur = hover ? 18 : 8;
     roundRect(x, y, w, h, opts.radius || 26, bg, bd, 2);
+    ctx.restore();
     text(label, x + w / 2, y + h / 2 + 1, opts.size || 22, opts.color || '#fff', 'center', '800');
     return hot;
   }
   function progressBar(x, y, w, h, pct, color, bg) {
     roundRect(x, y, w, h, h / 2, bg || 'rgba(255,255,255,.12)');
     var fw = Math.max(0, Math.min(1, pct)) * w;
-    if (fw > 1) roundRect(x, y, fw, h, h / 2, color || '#22d3ee');
+    if (fw > 1) {
+      ctx.save(); ctx.shadowColor = color || '#22d3ee'; ctx.shadowBlur = 8;
+      roundRect(x, y, fw, h, h / 2, color || '#22d3ee'); ctx.restore();
+    }
   }
-
-  // ---------- 3D helper: shared geometry/material caches + model builders ----------
-  var geoCache = {}, matCache = {};
-  function boxGeo(w, h, d) { var k = 'b' + w + '_' + h + '_' + d; return geoCache[k] || (geoCache[k] = new THREE.BoxGeometry(w, h, d)); }
-  function standard(color, opts) {
-    opts = opts || {};
-    var k = 'm' + color + '_' + (opts.emissive || 0) + '_' + (opts.rough || .7) + '_' + (opts.metal || .1) + '_' + (opts.flat ? 1 : 0);
-    if (matCache[k]) return matCache[k];
-    var m = new THREE.MeshStandardMaterial({
-      color: color, roughness: opts.rough === undefined ? .7 : opts.rough,
-      metalness: opts.metal === undefined ? .1 : opts.metal,
-      flatShading: !!opts.flat
-    });
-    if (opts.emissive) { m.emissive = new THREE.Color(opts.emissive); m.emissiveIntensity = opts.ei || .6; }
-    if (opts.transparent) { m.transparent = true; m.opacity = opts.opacity === undefined ? .6 : opts.opacity; }
-    return (matCache[k] = m);
+  // 发光圆点/球
+  function glowDot(x, y, r, color, glow) {
+    ctx.save();
+    ctx.shadowColor = glow || color; ctx.shadowBlur = r * 2.2;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+    ctx.restore();
   }
-  // 造一个带描边发光感的基础网格（几何体+材质），可传 parent
-  function mesh(geo, mat, x, y, z, parent) {
-    var m = new THREE.Mesh(geo, mat);
-    if (x !== undefined) m.position.set(x, y, z);
-    m.castShadow = true; m.receiveShadow = true;
-    if (parent) parent.add(m);
-    return m;
+  // 星空背景（可复用）
+  function starfield(ctx, stars, dt) {
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i]; s.y += s.v; s.tw += .04;
+      if (s.y > VH) { s.y = -3; s.x = Math.random() * VW; }
+      ctx.globalAlpha = s.h * (.6 + .4 * Math.sin(s.tw));
+      ctx.fillStyle = '#dbeafe'; ctx.fillRect(s.x, s.y, s.s, s.s);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function makeStars(n) {
+    var a = [];
+    for (var i = 0; i < (n || 120); i++) a.push({ x: Math.random()*VW, y: Math.random()*VH, s: Math.random()*2+.5, v: Math.random()*.6+.15, h: Math.random()*.5+.3, tw: Math.random()*6.28 });
+    return a;
   }
 
   var Core = {
-    VW: VW, VH: VH, THREE: global.THREE,
+    VW: VW, VH: VH,
     init: init, resize: resize, onResize: function (f) { resizeCbs.push(f); },
-    initGL: initGL, resizeGL: resizeGL, render3D: render3D, set3D: set3D, beginHUD: beginHUD,
-    onResize3D: function (f) { glResizeCbs.push(f); },
-    get threeOK() { return threeOK; }, get hudMode() { return hudMode; },
-    get renderer() { return renderer; },
-    boxGeo: boxGeo, standard: standard, mesh: mesh,
     begin: begin, toLogic: toLogic,
     input: input, initInput: initInput, keyDown: keyDown, keyPress: keyPress, anyKey: anyKey,
     hit: hit, inRect: inRect, hitRect: inRect,
     endFrame: endFrame,
     sfx: sfx, tone: tone, unlockAudio: unlockAudio,
     save: save,
-    text: text, roundRect: roundRect, panel: panel, button: button, progressBar: progressBar,
-    clamp: clamp, rand: rand, randi: randi, dist2: dist2,
+    text: text, glowText: glowText, roundRect: roundRect, panel: panel, button: button, progressBar: progressBar,
+    glowDot: glowDot, starfield: starfield, makeStars: makeStars,
+    clamp: clamp, rand: rand, randi: randi, dist2: dist2, lerp: lerp,
     get ctx() { return ctx; }, get canvas() { return canvas; },
     get scale() { return scale; }, get ox() { return ox; }, get oy() { return oy; }, get dpr() { return dpr; }
   };
 
   // ---------- Scene manager ----------
-  var scenes = {}, current = null, currentName = '', transition = null;
+  var scenes = {}, current = null, currentName = '';
   function register(name, factory) { scenes[name] = factory; }
   function go(name, params) {
     if (!scenes[name]) { console.error('No scene: ' + name); return; }
